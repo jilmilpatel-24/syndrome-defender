@@ -71,7 +71,9 @@ Unity can also build a WebGL copy (**Syndrome Defender → Build WebGL**) that t
 4. Game look and text live in `play/app.py` and `play/board.py`; levels live in `game.py`.
 
 ## Hackathon
+
 - Window: Nov 27 – Nov 29, 2026, 17:00 CET
+
 - Prompt: https://github.com/quantumgrad/Qiskit-Fall-Fest-2026/tree/main/QFF26-hackathon-prompts
 
 ## License
