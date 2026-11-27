@@ -10,6 +10,7 @@ from typing import Literal
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
 from . import game
@@ -42,6 +43,12 @@ class ThresholdRequest(BaseModel):
     physical_error_rates: list[float] = [0.02, 0.04, 0.06, 0.08, 0.10, 0.12, 0.14, 0.16]
     mode: Mode = "bitflip"
     shots: int = Field(5000, ge=100, le=200_000)
+
+
+@app.get("/", include_in_schema=False)
+def root() -> RedirectResponse:
+    """Opening http://localhost:8000 in a browser goes straight to the API docs."""
+    return RedirectResponse(url="/docs")
 
 
 @app.get("/health")
