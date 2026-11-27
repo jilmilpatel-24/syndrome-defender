@@ -9,6 +9,12 @@ qubit survived. A real **Minimum-Weight Perfect Matching (MWPM)** decoder plays 
 
 The last level shows the **threshold**: bigger codes only help when the physical error rate is low enough.
 
+| Menu | Round result |
+|---|---|
+| ![Menu](docs/screenshots/1_menu.png) | ![Result](docs/screenshots/4_result.png) |
+| **Distance-5 board** | **Threshold Lab** |
+| ![Distance 5](docs/screenshots/5_distance5.png) | ![Threshold](docs/screenshots/6_threshold.png) |
+
 ## How it works
 
 ```
