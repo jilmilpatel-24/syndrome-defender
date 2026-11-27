@@ -122,6 +122,8 @@ def test_api_other_endpoints():
     assert client.post("/round", json={"level": 0, "distance": 3, "seed": 0}).status_code == 200
     assert client.post("/round", json={"level": 99}).status_code == 400
     t = client.post("/threshold", json={"distances": [3], "physical_error_rates": [0.05], "shots": 200})
+    assert client.post("/threshold", json={"distances": [3, 5, 7, 9], "shots": 20000, "decoders": ["basic", "smart"]}).status_code == 400
+    assert client.post("/round", json={"distance": 51}).status_code == 422
     assert t.status_code == 200
 
 

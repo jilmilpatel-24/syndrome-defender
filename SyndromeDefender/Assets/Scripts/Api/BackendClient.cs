@@ -16,6 +16,16 @@ namespace SyndromeDefender.Api
         [Tooltip("Seconds before a request is considered failed")]
         public int timeoutSeconds = 60;
 
+        void Awake()
+        {
+#if UNITY_WEBGL && !UNITY_EDITOR
+            // In the browser the game is served BY the backend (e.g. https://name.hf.space/play/),
+            // so the backend is simply the same website: use the page's origin.
+            if (!string.IsNullOrEmpty(Application.absoluteURL))
+                baseUrl = new Uri(Application.absoluteURL).GetLeftPart(UriPartial.Authority);
+#endif
+        }
+
         public IEnumerator Get<T>(string path, Action<T> onOk, Action<string> onFail)
         {
             using var req = UnityWebRequest.Get(baseUrl + path);

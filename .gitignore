@@ -52,3 +52,6 @@ venv/
 
 # ---------- OS ----------
 .DS_Store
+
+# ---------- WebGL build (served by the backend; deployed to Hugging Face, not GitHub) ----------
+backend/webgl/

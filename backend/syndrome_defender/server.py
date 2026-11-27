@@ -1,11 +1,13 @@
-"""HTTP API for the Unity game.
+"""HTTP API for the Unity game (and, when built, the browser version of the game itself).
 
 Run:  uvicorn syndrome_defender.server:app --reload --port 8000
 Docs: http://localhost:8000/docs
+Game: http://localhost:8000/play/   (after "Syndrome Defender > Build WebGL" in Unity)
 """
 
 from __future__ import annotations
 
+import os
 import threading
 from contextlib import asynccontextmanager
 from typing import Literal
@@ -13,6 +15,7 @@ from typing import Literal
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import game
@@ -38,8 +41,16 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="Syndrome Defender backend", version="0.2.0", lifespan=lifespan)
+app = FastAPI(title="Syndrome Defender backend", version="0.3.0", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+
+# Unity WebGL build (folder backend/webgl, or WEBGL_DIR). Served at /play/ when present.
+WEBGL_DIR = os.environ.get("WEBGL_DIR", os.path.join(os.path.dirname(__file__), "..", "webgl"))
+HAS_WEBGL = os.path.isfile(os.path.join(WEBGL_DIR, "index.html"))
+
+# Limits so a public server can't be overloaded (the game itself stays well inside them).
+MAX_DISTANCE = 9
+MAX_THRESHOLD_WORK = 600_000  # distances x rates x shots x decoders
 
 Mode = Literal["bitflip", "phaseflip", "depolarizing"]
 
@@ -58,7 +69,7 @@ class RoundRequest(BaseModel):
         None,
         description="Predefined level 1-7 (overrides the fields below). Leave out, or use 0, for custom settings.",
     )
-    distance: int = 3
+    distance: int = Field(3, ge=3, le=MAX_DISTANCE)
     p: float = Field(0.05, ge=0.0, le=0.5)
     mode: Mode = "bitflip"
     measurement_error: float = Field(0.0, ge=0.0, le=0.5)
@@ -77,14 +88,19 @@ class ThresholdRequest(BaseModel):
     distances: list[int] = [3, 5, 7]
     physical_error_rates: list[float] = [0.02, 0.04, 0.06, 0.08, 0.10, 0.12, 0.14, 0.16]
     mode: Mode = "bitflip"
-    shots: int = Field(5000, ge=100, le=200_000)
+    shots: int = Field(5000, ge=100, le=20_000)
     decoders: list[Literal["basic", "smart"]] = ["basic"]
 
 
 @app.get("/", include_in_schema=False)
 def root() -> RedirectResponse:
-    """Opening http://localhost:8000 in a browser goes straight to the API docs."""
-    return RedirectResponse(url="/docs")
+    """Opening the site in a browser goes to the game if it is built, else to the API docs."""
+    return RedirectResponse(url="/play/" if HAS_WEBGL else "/docs")
+
+
+@app.get("/play", include_in_schema=False)
+def play_slash() -> RedirectResponse:
+    return RedirectResponse(url="/play/")
 
 
 @app.get("/health")
@@ -144,8 +160,15 @@ def submit(round_id: str, req: SubmitRequest) -> dict:
 @app.post("/threshold")
 def threshold(req: ThresholdRequest) -> dict:
     for d in req.distances:
-        if d < 3 or d % 2 == 0 or d > 15:
-            raise HTTPException(400, "distances must be odd numbers between 3 and 15")
+        if d < 3 or d % 2 == 0 or d > MAX_DISTANCE:
+            raise HTTPException(400, f"distances must be odd numbers between 3 and {MAX_DISTANCE}")
+    work = len(req.distances) * len(req.physical_error_rates) * req.shots * len(req.decoders)
+    if work > MAX_THRESHOLD_WORK:
+        raise HTTPException(400, f"too much work ({work:,} decodes); keep it under {MAX_THRESHOLD_WORK:,}")
     # round the rates so 0.1 sent as 0.10000000149 (a C# float) hits the same cache entry
     ps = [round(p, 6) for p in req.physical_error_rates]
     return game.threshold(req.distances, ps, req.mode, req.shots, req.decoders)
+
+
+if HAS_WEBGL:
+    app.mount("/play", StaticFiles(directory=WEBGL_DIR, html=True), name="play")
