@@ -21,48 +21,54 @@ The last level shows the **threshold**: bigger codes only help when the physical
 
 ## How it works
 
+The game is **pure Python**: [NiceGUI](https://nicegui.io) draws it as a web page, and it calls the
+physics code directly.
+
 ```
-┌──────────── Unity (C#) ────────────┐        ┌────── Python backend ─────┐
-│ Qubit grid, clicks, animations     │  HTTP  │ Qiskit / Aer  → noise     │
-│ Score, levels, tutorial screens    │ ◄────► │ Qiskit circuit→ syndromes │
-│ UnityWebRequest → localhost:8000   │  JSON  │ PyMatching    → decoder   │
-└────────────────────────────────────┘        └───────────────────────────┘
+┌──────── Python game (NiceGUI) ────────┐      ┌──────── Python physics ────────┐
+│ play/app.py   menu, rounds, scoring,  │ ───► │ game.py         levels, judge  │
+│               Threshold Lab charts    │      │ noise.py        Qiskit + Aer   │
+│ play/board.py draws the surface code  │      │ decoder.py      PyMatching     │
+└───────────────────────────────────────┘      │ surface_code.py grid, checks   │
+                                               └────────────────────────────────┘
 ```
 
-## Repository layout
-
-| Folder | What's inside |
-|---|---|
-| `backend/` | Python FastAPI server: surface-code logic, noise, decoder, tests |
-| `SyndromeDefender/` | Unity 6 project (the game) |
-| `docs/` | Notes, design, presentation material |
-
-## Quick start
-
-### 1. Backend (Python 3.10+)
+## Quick start (Python 3.10+)
 ```bash
 cd backend
 python3.12 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-uvicorn syndrome_defender.server:app --reload --port 8000
+python -m syndrome_defender.play
 ```
-Check it at http://localhost:8000/docs
+Your browser opens **http://localhost:8080**. That's the game. Stop it with Ctrl + C.
 
-### 2. Game (Unity 6000.x)
-Open `SyndromeDefender/` in Unity Hub (**Add → Add project from disk**), open the main scene and press **Play**.
-The backend must be running.
+Options: `--port 8090`, `--no-browser`, `--host 0.0.0.0` (lets teammates on the same Wi-Fi open it via your IP).
 
-## Play in the browser (local)
-The backend can also serve a **WebGL** build of the game at `/play/`:
-1. Unity menu **Syndrome Defender → Build WebGL** (writes `backend/webgl/`, git-ignored).
-2. Start the backend and open http://localhost:8000. It redirects to the game.
+Run the tests with `pytest` (inside `backend/`).
+
+## Repository layout
+
+| Folder | What's inside |
+|---|---|
+| `backend/syndrome_defender/play/` | **The game** (Python / NiceGUI): `app.py` screens and rules, `board.py` drawing |
+| `backend/syndrome_defender/` | Physics: surface code, Qiskit syndrome circuit, decoders, levels; plus a FastAPI server |
+| `backend/tests/` | 38 automated tests |
+| `SyndromeDefender/` | Older Unity 6 version of the game (optional, talks to the FastAPI server) |
+| `docs/` | Notes, screenshots, presentation material |
+
+## Optional: the Unity version
+The original Unity front end still works. Start the API server, then open `SyndromeDefender/` in Unity 6000.6 and press **Play**:
+```bash
+cd backend && source .venv/bin/activate && uvicorn syndrome_defender.server:app --port 8000
+```
+Unity can also build a WebGL copy (**Syndrome Defender → Build WebGL**) that the API server shows at http://localhost:8000/play/.
 
 ## Team workflow
 1. `git pull` before you start.
 2. Work on a branch: `git checkout -b your-name/feature`.
 3. Commit, push, open a Pull Request.
-4. **Unity:** avoid two people editing the same scene at the same time; split work into prefabs/scripts.
+4. Game look and text live in `play/app.py` and `play/board.py`; levels live in `game.py`.
 
 ## Hackathon
 - Window: Nov 27 – Nov 29, 2026, 17:00 CET

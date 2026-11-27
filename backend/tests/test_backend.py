@@ -113,7 +113,7 @@ def test_api_doing_nothing_leaves_checks_lit():
 def test_api_other_endpoints():
     assert client.get("/health").json() == {"status": "ok"}
     root = client.get("/", follow_redirects=False)
-    assert root.status_code in (302, 307) and root.headers["location"] == "/docs"
+    assert root.status_code in (302, 307) and root.headers["location"] in ("/docs", "/play/")
     assert len(client.get("/levels").json()["levels"]) >= 5
     assert client.get("/layout/5").json()["num_data"] == 25
     assert client.get("/layout/4").status_code == 400
