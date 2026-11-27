@@ -53,17 +53,10 @@ Check it at http://localhost:8000/docs
 Open `SyndromeDefender/` in Unity Hub (**Add → Add project from disk**), open the main scene and press **Play**.
 The backend must be running.
 
-## Play in the browser / deploy for free
+## Play in the browser (local)
 The backend can also serve a **WebGL** build of the game at `/play/`:
 1. Unity menu **Syndrome Defender → Build WebGL** (writes `backend/webgl/`, git-ignored).
 2. Start the backend and open http://localhost:8000. It redirects to the game.
-
-To put it online for free on a **Hugging Face Space** (Docker, 2 CPUs, 16 GB RAM):
-```bash
-backend/.venv/bin/hf auth login                     # once, with a WRITE token
-deploy/deploy_space.sh <hf-username>/syndrome-defender
-```
-The Space builds for a few minutes, then the game is live at `https://<hf-username>-syndrome-defender.hf.space/`.
 
 ## Team workflow
 1. `git pull` before you start.
