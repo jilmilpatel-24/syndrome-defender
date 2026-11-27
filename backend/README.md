@@ -64,7 +64,7 @@ The basic decoder solves the amber (Z-check) and blue (X-check) puzzles separate
 one **Y** error explains an alarm of each colour. The smart decoder solves both, then re-solves each puzzle with
 the qubits flagged by the other one made cheap (a Y is likely there). This is a simple form of *correlated decoding*.
 
-Depolarizing noise, 3,000 rounds per point, same errors for both decoders:
+Depolarizing noise, 5,000 rounds per point, same errors for both decoders (the in-game chart uses 3,000):
 
 | d | p = 0.08 basic | smart | p = 0.10 basic | smart |
 |---|---|---|---|---|
