@@ -4,7 +4,8 @@ Picture layout (distance d):
     data qubit (row r, col c) sits at pixel (M + c*S, M + r*S), row 0 on top
     bulk checks  = rounded squares between 4 qubits
     edge checks  = half discs bulging out of the board, between 2 qubits
-Colours: amber = Z-check (sees X errors), blue = X-check (sees Z errors). Lit checks pulse (CSS class "lit").
+Colours: amber = Z-check (sees X errors), blue = X-check (sees Z errors).
+A lit check gets a bright outline, a soft glow and a pulsing "defect" dot in its middle.
 """
 
 from __future__ import annotations
@@ -14,19 +15,34 @@ from ..surface_code import SurfaceCode
 S = 110  # pixels between neighbouring qubits
 M = 90   # margin around the grid (room for the half discs)
 
-# ---- colours (same as the Unity version) ----------------------------------
-BG = "#0E1320"
-X_OFF, X_ON = "#19294A", "#4F9DFF"
-Z_OFF, Z_ON = "#3A2A16", "#FFB23F"
-QUBIT = "#DCE3F0"
-MARK = {"X": "#FF6B6B", "Z": "#B57BFF", "Y": "#4ADE80"}
-TRUE_ERROR = "#FF3B5C"
-DECODER = "#22D3EE"
-DIM = "#9AA4B8"
+# ---- colours ----------------------------------------------------------------
+BG = "#0A0F17"
+# (fill, outline) when quiet, (fill, outline, dot) when lit
+X_QUIET = ("#0F1F33", "#1D3654")
+Z_QUIET = ("#1E170C", "#3B2C13")
+X_LIT = ("#1D5296", "#5AA9FF", "#BFDDFF")
+Z_LIT = ("#9A5F0D", "#FBBF24", "#FFE3A3")
+X_ON, Z_ON = X_LIT[1], Z_LIT[1]  # the colour people call "blue" / "amber" in the text
 
-CSS = """
-.lit { animation: sd-pulse 1.1s ease-in-out infinite; }
-@keyframes sd-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
+QUBIT_RING = "#C3CCD9"
+MARK = {"X": "#F87171", "Z": "#A78BFA", "Y": "#34D399"}
+TRUE_ERROR = "#FB7185"
+DECODER = "#38BDF8"
+DIM = "#5B6779"
+FONT = "'JetBrains Mono', Consolas, monospace"
+
+CSS = f"""
+.sd-board svg {{ cursor: pointer; }}
+.lit {{ animation: sd-glow 1.6s ease-in-out infinite; }}
+.lit[data-k="x"] {{ --glow: rgba(90,169,255,.55); }}
+.lit[data-k="z"] {{ --glow: rgba(251,191,36,.55); }}
+@keyframes sd-glow {{
+  0%, 100% {{ filter: drop-shadow(0 0 3px var(--glow)); }}
+  50%      {{ filter: drop-shadow(0 0 12px var(--glow)); }}
+}}
+.defect {{ animation: sd-dot 1.6s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }}
+@keyframes sd-dot {{ 0%, 100% {{ opacity: 1; transform: scale(1); }} 50% {{ opacity: .55; transform: scale(.7); }} }}
+.qmark {{ filter: drop-shadow(0 0 6px rgba(255,255,255,.18)); }}
 """
 
 
@@ -50,28 +66,29 @@ def qubit_at(code: SurfaceCode, x: float, y: float) -> int | None:
     return best
 
 
-def _check_shape(code: SurfaceCode, chk, fill: str, extra: str) -> str:
+def _check_shape(code: SurfaceCode, chk, attrs: str) -> tuple[str, tuple[float, float]]:
+    """SVG for one check, plus the point where its 'defect' dot goes."""
     d = code.distance
-    h = S / 2
+    h = S / 2 - 3
     if len(chk.qubits) == 4:  # bulk: square between 4 qubits
         cx, cy = px(chk.x, chk.y)
-        a = S * 0.97
-        return (f'<rect x="{cx - a / 2:.1f}" y="{cy - a / 2:.1f}" width="{a:.1f}" height="{a:.1f}" '
-                f'rx="10" fill="{fill}" {extra}/>')
+        a = S - 6
+        return (f'<rect x="{cx - a / 2:.1f}" y="{cy - a / 2:.1f}" width="{a:.1f}" height="{a:.1f}" rx="8" {attrs}/>',
+                (cx, cy))
     # boundary: half disc on the edge, bulging outward
     if chk.y < 0:                      # top edge
         cx, cy = px(chk.x, 0)
-        path = f"M{cx - h} {cy} A{h} {h} 0 0 1 {cx + h} {cy} Z"
+        path, dot = f"M{cx - h} {cy} A{h} {h} 0 0 1 {cx + h} {cy} Z", (cx, cy - 0.22 * S)
     elif chk.y > d - 1:                # bottom edge
         cx, cy = px(chk.x, d - 1)
-        path = f"M{cx - h} {cy} A{h} {h} 0 0 0 {cx + h} {cy} Z"
+        path, dot = f"M{cx - h} {cy} A{h} {h} 0 0 0 {cx + h} {cy} Z", (cx, cy + 0.22 * S)
     elif chk.x < 0:                    # left edge
         cx, cy = px(0, chk.y)
-        path = f"M{cx} {cy - h} A{h} {h} 0 0 0 {cx} {cy + h} Z"
+        path, dot = f"M{cx} {cy - h} A{h} {h} 0 0 0 {cx} {cy + h} Z", (cx - 0.22 * S, cy)
     else:                              # right edge
         cx, cy = px(d - 1, chk.y)
-        path = f"M{cx} {cy - h} A{h} {h} 0 0 1 {cx} {cy + h} Z"
-    return f'<path d="{path}" fill="{fill}" {extra}/>'
+        path, dot = f"M{cx} {cy - h} A{h} {h} 0 0 1 {cx} {cy + h} Z", (cx + 0.22 * S, cy)
+    return f'<path d="{path}" {attrs}/>', dot
 
 
 def render(
@@ -89,36 +106,51 @@ def render(
     reveal_decoder: after Submit, qubit -> letter the decoder applied
     """
     w, h = size(code)
-    parts = [f'<rect x="0" y="0" width="{w}" height="{h}" fill="{BG}"/>']
+    parts = [f'<rect x="0" y="0" width="{w}" height="{h}" fill="transparent"/>']
 
-    for chk in code.checks:
+    # quiet checks first, lit ones on top so their glow isn't covered
+    dots = []
+    for chk in sorted(code.checks, key=lambda c: c.id in lit):
         on = chk.id in lit
-        if chk.kind == "X":
-            fill = X_ON if on else X_OFF
+        kx = chk.kind == "X"
+        if on:
+            fill, stroke, dot = X_LIT if kx else Z_LIT
+            attrs = f'fill="{fill}" stroke="{stroke}" stroke-width="2.5" class="lit" data-k="{"x" if kx else "z"}"'
         else:
-            fill = Z_ON if on else Z_OFF
-        parts.append(_check_shape(code, chk, fill, 'class="lit"' if on else ""))
+            fill, stroke = X_QUIET if kx else Z_QUIET
+            attrs = f'fill="{fill}" stroke="{stroke}" stroke-width="1.5"'
+        shape, (dx, dy) = _check_shape(code, chk, attrs)
+        parts.append(shape)
+        if on:
+            dots.append(f'<ellipse cx="{dx:.1f}" cy="{dy:.1f}" rx="7" ry="7" fill="{dot}" class="defect"/>')
+    parts.extend(dots)
 
-    r = 0.21 * S
+    r = 0.12 * S
     for q, (cx, cy) in enumerate(code.data_xy):
         x, y = px(cx, cy)
         m = marks.get(q, "")
-        parts.append(f'<circle cx="{x}" cy="{y}" r="{r}" fill="{MARK.get(m, QUBIT)}"/>')
-        if m:
-            parts.append(f'<text x="{x}" y="{y + 0.5 * r:.1f}" text-anchor="middle" font-size="{r * 1.5:.0f}" '
-                         f'font-weight="700" fill="white" font-family="sans-serif">{m}</text>')
-        # qubit number, small, bottom-left
-        parts.append(f'<text x="{x - 0.33 * S:.1f}" y="{y + 0.38 * S:.1f}" text-anchor="middle" font-size="13" '
-                     f'fill="{DIM}" font-family="sans-serif">{q}</text>')
 
         if reveal_truth is not None and reveal_truth[q] != "I":
-            parts.append(f'<circle cx="{x}" cy="{y}" r="{r * 1.45:.1f}" fill="none" stroke="{TRUE_ERROR}" stroke-width="6"/>')
-            parts.append(f'<text x="{x - 0.38 * S:.1f}" y="{y - 0.26 * S:.1f}" text-anchor="middle" font-size="22" '
-                         f'font-weight="700" fill="{TRUE_ERROR}" font-family="sans-serif">{reveal_truth[q]}</text>')
+            # the real error: dashed red ring + its letter
+            parts.append(f'<circle cx="{x}" cy="{y}" r="{0.27 * S:.1f}" fill="none" stroke="{TRUE_ERROR}" '
+                         f'stroke-width="2.5" stroke-dasharray="6 4"/>')
+            parts.append(f'<text x="{x - 0.3 * S:.1f}" y="{y - 0.24 * S:.1f}" text-anchor="middle" font-size="17" '
+                         f'font-weight="700" fill="{TRUE_ERROR}" font-family="{FONT}">{reveal_truth[q]}</text>')
+
+        if m:
+            rm = 0.17 * S
+            parts.append(f'<circle cx="{x}" cy="{y}" r="{rm:.1f}" fill="{MARK[m]}" stroke="#FFFFFF" '
+                         f'stroke-opacity=".55" stroke-width="2" class="qmark"/>')
+            parts.append(f'<text x="{x}" y="{y + 7:.1f}" text-anchor="middle" font-size="20" font-weight="700" '
+                         f'fill="{BG}" font-family="{FONT}">{m}</text>')
+        else:
+            parts.append(f'<circle cx="{x}" cy="{y}" r="{r:.1f}" fill="{BG}" stroke="{QUBIT_RING}" stroke-width="2.5"/>')
+
         if reveal_decoder and q in reveal_decoder:
-            bx, by = x + 0.27 * S, y - 0.27 * S
-            parts.append(f'<circle cx="{bx:.1f}" cy="{by:.1f}" r="{0.13 * S:.1f}" fill="{DECODER}"/>')
-            parts.append(f'<text x="{bx:.1f}" y="{by + 6:.1f}" text-anchor="middle" font-size="17" font-weight="700" '
-                         f'fill="{BG}" font-family="sans-serif">{reveal_decoder[q]}</text>')
+            bx, by = x + 0.24 * S, y - 0.24 * S
+            parts.append(f'<circle cx="{bx:.1f}" cy="{by:.1f}" r="{0.11 * S:.1f}" fill="{DECODER}" '
+                         f'stroke="{BG}" stroke-width="2.5"/>')
+            parts.append(f'<text x="{bx:.1f}" y="{by + 5:.1f}" text-anchor="middle" font-size="14" font-weight="700" '
+                         f'fill="{BG}" font-family="{FONT}">{reveal_decoder[q]}</text>')
 
     return "".join(parts)

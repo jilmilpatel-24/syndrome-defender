@@ -12,6 +12,7 @@ this file only draws things and reacts to clicks.
 from __future__ import annotations
 
 import threading
+import time
 
 from nicegui import app, run, ui
 
@@ -25,23 +26,107 @@ LAB_BITFLIP = dict(distances=[3, 5, 7], ps=PHYSICAL_RATES, mode="bitflip", shots
 LAB_MIXED = dict(distances=[3, 5, 7], ps=PHYSICAL_RATES, mode="depolarizing", shots=3000, decoders=["basic", "smart"])
 
 # colours for text (same palette as the board)
-GOOD, BAD, WARN, CYAN, DIM = "#4ADE80", "#FF5C7A", "#FFC857", "#22D3EE", "#9AA4B8"
-DIST_COLOR = {3: "#FFB23F", 5: "#4F9DFF", 7: "#4ADE80"}
+GOOD, BAD, WARN, CYAN, DIM, AMBER = "#34D399", "#F87171", "#FBBF24", "#38BDF8", "#8B97A8", "#F5A524"
+DIST_COLOR = {3: "#F5A524", 5: "#5AA9FF", 7: "#34D399"}
+NOISE_NAME = {"bitflip": "X (bit-flip)", "phaseflip": "Z (phase-flip)", "depolarizing": "X, Y and Z"}
+NOISE_SHORT = {"bitflip": "X noise", "phaseflip": "Z noise", "depolarizing": "X/Y/Z noise"}
+
+FONTS = ('<link rel="preconnect" href="https://fonts.googleapis.com">'
+         '<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&'
+         'family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" '
+         'rel="stylesheet">')
+
+LOGO = ('<svg width="30" height="30" viewBox="0 0 32 32"><path d="M16 2.5 28 9.25v13.5L16 29.5 4 22.75V9.25z" '
+        'fill="none" stroke="#F5A524" stroke-width="2.4" stroke-linejoin="round"/>'
+        '<circle cx="16" cy="16" r="4.2" fill="#F5A524"/></svg>')
 
 PAGE_CSS = board.CSS + """
-body, .q-page { background: #0E1320; }
-.sd-card { background: #171E2E; border-radius: 12px; }
-.sd-title { font-size: 2.6rem; font-weight: 800; letter-spacing: 0.02em; color: #E8ECF4; }
-.sd-dim { color: #9AA4B8; }
-.sd-text { color: #E8ECF4; font-size: 1.02rem; line-height: 1.45; }
-.sd-board img, .sd-board svg { cursor: pointer; }
+:root {
+  --bg: #0A0F17; --panel: #111823; --panel2: #161F2C; --line: #222D3E; --line2: #2C3A4F;
+  --text: #E6EDF6; --dim: #8B97A8; --faint: #5B6779;
+  --amber: #F5A524; --cyan: #38BDF8; --good: #34D399; --bad: #F87171;
+}
+body, .q-page, .q-layout, .nicegui-content { background: var(--bg) !important; }
+body { color: var(--text); font-family: 'Inter', 'Segoe UI', system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+.nicegui-content { padding: 0 !important; gap: 0 !important; }
+.sd-display { font-family: 'Space Grotesk', 'Segoe UI', system-ui, sans-serif; }
+.sd-mono { font-family: 'JetBrains Mono', Consolas, monospace; }
+.sd-dim { color: var(--dim); }
+.sd-faint { color: var(--faint); }
 
+/* top bar */
+.sd-top { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 16px;
+          padding: 14px 28px; border-bottom: 1px solid var(--line); background: rgba(10,15,23,.85);
+          position: sticky; top: 0; z-index: 10; backdrop-filter: blur(8px); }
+.sd-brand { font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 21px; letter-spacing: .14em; color: var(--text); }
+.sd-sep { width: 1px; height: 22px; background: var(--line2); }
+.sd-sub { color: var(--dim); font-size: 14px; }
+.sd-main { width: 100%; max-width: 1360px; margin: 0 auto; padding: 26px 28px 40px; }
+
+/* pills, chips, cards */
+.sd-pill { font-family: 'JetBrains Mono', monospace; font-size: 13px; padding: 6px 13px; border-radius: 999px;
+           border: 1px solid var(--line2); background: var(--panel); color: var(--text); white-space: nowrap; }
+.sd-pill.amber { color: var(--amber); border-color: rgba(245,165,36,.5); background: rgba(245,165,36,.09); }
+.sd-chip { font-family: 'JetBrains Mono', monospace; font-size: 11.5px; padding: 3px 8px; border-radius: 6px;
+           background: #1A2433; color: var(--dim); white-space: nowrap; }
+.sd-card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
+.sd-card-title { font-size: 13.5px; color: var(--dim); margin-bottom: 10px; }
+.sd-kicker { font-family: 'JetBrains Mono', monospace; font-size: 12.5px; letter-spacing: .12em; color: var(--amber); }
+
+/* buttons */
+.sd-btn { border-radius: 10px !important; font-weight: 600 !important; font-size: 15px !important;
+          min-height: 50px; letter-spacing: 0 !important; text-transform: none !important; }
+.sd-btn .q-focus-helper { display: none; }
+.sd-btn.primary { background: var(--amber) !important; color: #170F02 !important; }
+.sd-btn.primary:hover { background: #FFB83D !important; }
+.sd-btn.ghost { background: var(--panel) !important; color: var(--text) !important; border: 1px solid var(--line2); }
+.sd-btn.ghost:hover { border-color: #3B4C66; background: var(--panel2) !important; }
+.sd-btn.small { min-height: 36px; font-size: 13.5px !important; padding: 0 14px !important; }
+.sd-btn.disabled, .sd-btn[disabled] { opacity: .4 !important; }
+
+/* level cards */
+.sd-level { padding: 18px 18px 16px; cursor: pointer; transition: border-color .15s, transform .15s, background .15s; }
+.sd-level:hover { border-color: rgba(245,165,36,.65); background: #131C29; transform: translateY(-2px); }
+.sd-level-name { font-family: 'Space Grotesk', sans-serif; font-weight: 600; font-size: 20px; color: var(--text); margin: 6px 0 6px; }
+.sd-level-lesson { font-size: 13.5px; line-height: 1.45; color: var(--dim); }
+.sd-level.lab { background: linear-gradient(135deg, rgba(245,165,36,.13), rgba(245,165,36,.03)); border-color: rgba(245,165,36,.4); }
+
+/* status card */
+.sd-status { border-radius: 14px; padding: 18px 20px; border: 1px solid var(--line); background: var(--panel); }
+.sd-status.good { background: rgba(52,211,153,.08); border-color: rgba(52,211,153,.5); }
+.sd-status.bad  { background: rgba(248,113,113,.08); border-color: rgba(248,113,113,.5); }
+.sd-status.warn { background: rgba(245,165,36,.09); border-color: rgba(245,165,36,.55); }
+.sd-status-title { font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 21px; margin-bottom: 8px; }
+.sd-body { font-size: 14.5px; line-height: 1.55; color: #D3DBE6; }
+.sd-body b { color: var(--text); }
+
+/* rows and bars */
+.sd-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 5px 0; font-size: 14px; }
+.sd-row .v { font-family: 'JetBrains Mono', monospace; font-size: 13px; text-align: right; }
+.sd-bar { height: 8px; border-radius: 99px; background: #1C2635; overflow: hidden; margin: 6px 0 12px; }
+.sd-bar > div { height: 100%; border-radius: 99px; transition: width .4s; }
+
+/* segmented toggle */
+.sd-seg { display: flex; gap: 4px; padding: 4px; border-radius: 11px; background: #0C121B; border: 1px solid var(--line); }
+.sd-seg .q-btn { flex: 1; white-space: nowrap; padding: 0 16px; border-radius: 8px !important; min-height: 40px; font-weight: 600; text-transform: none;
+                 color: var(--dim) !important; background: transparent !important; }
+.sd-seg .q-btn.on { background: var(--panel2) !important; color: var(--text) !important; box-shadow: inset 0 0 0 1px var(--line2); }
+
+/* board legend */
+.sd-legend { display: flex; flex-wrap: wrap; gap: 8px 20px; font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--dim); }
+.sd-legend span { display: inline-flex; align-items: center; gap: 7px; }
+.sd-sw { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+.sd-dot { width: 11px; height: 11px; border-radius: 99px; display: inline-block; }
 """
 
 
 def c(color: str, text: str) -> str:
     """Coloured text snippet for ui.html."""
     return f'<span style="color:{color}">{text}</span>'
+
+
+def btn(text: str, on_click, kind: str = "ghost", extra: str = "") -> ui.button:
+    return ui.button(text, on_click=on_click, color=None).props("flat no-caps").classes(f"sd-btn {kind} {extra}")
 
 
 def _warm_lab_cache() -> None:
@@ -61,6 +146,7 @@ class GameView:
         self.level: dict | None = None
         self.round_no = self.score = self.player_saves = self.decoder_saves = self.beat = 0
         self.y_caught_total = self.y_seen_total = 0
+        self.last_gain = 0
         self.rnd = None                      # the current game.Round
         self.code = None                     # its SurfaceCode
         self.observed: set[int] = set()      # lit checks as measured
@@ -68,14 +154,17 @@ class GameView:
         self.round_active = self.busy = self.level_finished = False
         self.revealed = False
         self.lab_mixed = False
+        self.measure_ms = 0.0
 
+        ui.add_head_html(FONTS)
         ui.add_css(PAGE_CSS)
-        ui.colors(primary="#3B82F6", secondary="#2D3A57")  # button colours: blue / dark slate
+        ui.colors(primary=AMBER, secondary="#161F2C")
         ui.keyboard(on_key=self.on_key)
-        with ui.column().classes("w-full max-w-[1400px] mx-auto p-6 gap-4"):
-            self.menu = ui.column().classes("w-full gap-4")
-            self.game_screen = ui.column().classes("w-full gap-4")
-            self.lab = ui.column().classes("w-full gap-4")
+        self.build_topbar()
+        with ui.element("div").classes("sd-main"):
+            self.menu = ui.column().classes("w-full gap-6")
+            self.game_screen = ui.column().classes("w-full gap-5")
+            self.lab = ui.column().classes("w-full gap-5")
         self.build_menu()
         self.build_game_screen()
         self.build_lab()
@@ -88,47 +177,118 @@ class GameView:
         self.menu.set_visibility(name == "menu")
         self.game_screen.set_visibility(name == "game")
         self.lab.set_visibility(name == "lab")
+        self.back_btn.set_visibility(name != "menu")
         if name == "menu":
             self.round_active = False
+            self.set_topbar("Surface-code decoding game · Qiskit Fall Fest 2026", self.rival_pill())
+        elif name == "lab":
+            self.set_topbar("Threshold Lab · d = 3, 5, 7 · thousands of simulated rounds",
+                            '<span class="sd-pill">MWPM · PyMatching</span>')
+
+    # ------------------------------------------------------------- top bar
+    def build_topbar(self) -> None:
+        with ui.element("div").classes("sd-top"):
+            with ui.row().classes("items-center gap-4 no-wrap"):
+                ui.html(LOGO, sanitize=False).classes("flex")
+                ui.label("SYNDROME DEFENDER").classes("sd-brand")
+                ui.element("div").classes("sd-sep")
+                self.top_sub = ui.label().classes("sd-sub")
+            with ui.row().classes("items-center gap-2 no-wrap"):
+                self.top_pills = ui.html("", sanitize=False).classes("flex gap-2")
+                self.back_btn = btn("← Levels", lambda: self.show("menu"), "ghost", "small")
+
+    def set_topbar(self, sub: str, pills: str) -> None:
+        self.top_sub.text = sub
+        self.top_pills.content = pills
+
+    def rival_pill(self) -> str:
+        name = "SMART MWPM (Y-AWARE)" if self.opponent == "smart" else "BASIC MWPM"
+        return f'<span class="sd-pill amber">RIVAL: {name}</span>'
 
     # ------------------------------------------------------------- menu
     def build_menu(self) -> None:
         with self.menu:
-            ui.label("SYNDROME DEFENDER").classes("sd-title")
-            ui.label("Protect a logical qubit with the surface code. Read the syndrome, find the errors, "
-                     "and beat a real decoder.").classes("sd-dim text-lg")
-            with ui.row().classes("w-full gap-6 items-stretch flex-col md:flex-row md:flex-nowrap"):
-                with ui.column().classes("sd-card p-5 gap-3 w-full md:w-3/5"):
-                    for lv in game.LEVELS:
-                        noise = {"bitflip": "bit-flips (X)", "phaseflip": "phase-flips (Z)"}.get(lv["mode"], "X, Y and Z errors")
-                        extra = f" · faulty sensors {lv['measurement_error']:.0%}" if lv["measurement_error"] else ""
-                        with ui.button(on_click=lambda lv=lv: self.start_level(lv)).props("no-caps unelevated align=left") \
-                                .classes("w-full").props("color=secondary").style("padding:10px 16px"):
-                            ui.html(f'<b style="font-size:1.1rem">{lv["id"]}. {lv["name"]}</b>'
-                                    f'&nbsp;&nbsp;<span style="color:{DIM}; font-size:0.85rem">distance {lv["distance"]} · '
-                                    f'{noise} · p = {lv["p"]:.0%}{extra}</span>', sanitize=False)
-                with ui.column().classes("sd-card p-5 gap-4 w-full md:w-2/5 justify-between"):
-                    ui.html(
-                        "<div class='sd-text'><b>How it works</b><br><br>"
-                        "Each round, noise flips some hidden qubits. You only see which <b>checks</b> light up: "
-                        "the <i>syndrome</i>.<br><br>"
-                        "Click the qubits you think flipped, then compare your answer with a "
-                        "<b>Minimum-Weight Perfect Matching</b> decoder.<br><br>"
-                        "Syndromes come from a real <b>Qiskit</b> stabilizer circuit on the Aer simulator.</div>",
+            with ui.column().classes("gap-2"):
+                ui.html('<div class="sd-kicker">QUANTUM ERROR CORRECTION · ROTATED SURFACE CODE</div>', sanitize=False)
+                ui.html('<div class="sd-display" style="font-size:46px;font-weight:700;line-height:1.08;'
+                        'color:#E6EDF6">Read the syndrome. <span style="color:#F5A524">Beat the decoder.</span></div>',
                         sanitize=False)
-                    with ui.column().classes("w-full gap-3"):
-                        self.rival_btn = ui.button(on_click=self.toggle_rival).props("no-caps unelevated") \
-                            .classes("w-full").props("color=secondary").style("font-size:1.05rem")
-                        self.refresh_rival()
-                        ui.button("Threshold Lab", on_click=lambda: self.open_lab(False)).props("no-caps unelevated") \
-                            .classes("w-full").props("color=primary").style("font-size:1.1rem")
+                ui.label("Noise flips hidden qubits. You only see which checks light up. Find the errors before a "
+                         "real Minimum-Weight Perfect Matching decoder does.").classes("sd-dim text-[16px] max-w-[760px]")
 
-    def toggle_rival(self) -> None:
-        self.opponent = "basic" if self.opponent == "smart" else "smart"
+            with ui.row().classes("w-full gap-6 items-start flex-col lg:flex-row lg:flex-nowrap"):
+                with ui.element("div").classes("w-full grid grid-cols-1 md:grid-cols-2 gap-4"):
+                    for lv in game.LEVELS:
+                        self.level_card(lv)
+                    with ui.element("div").classes("sd-card sd-level lab").on("click", lambda: self.open_lab(False)):
+                        ui.html('<div class="flex items-center justify-between"><span class="sd-kicker">LAB</span>'
+                                '<span class="sd-chip" style="color:#F5A524">d = 3 · 5 · 7</span></div>'
+                                '<div class="sd-level-name">Threshold Lab</div>'
+                                '<div class="sd-level-lesson">Does a bigger code always protect better? '
+                                'Thousands of simulated rounds answer it, and basic vs smart decoder.</div>',
+                                sanitize=False)
+
+                with ui.column().classes("w-full lg:w-[380px] lg:shrink-0 gap-4"):
+                    with ui.column().classes("sd-card p-5 gap-3 w-full"):
+                        ui.label("Opponent").classes("sd-card-title")
+                        with ui.element("div").classes("sd-seg w-full"):
+                            self.seg_basic = ui.button("Basic MWPM", on_click=lambda: self.set_rival("basic"), color=None) \
+                                .props("flat no-caps")
+                            self.seg_smart = ui.button("Smart (Y-aware)", on_click=lambda: self.set_rival("smart"), color=None) \
+                                .props("flat no-caps")
+                        self.rival_desc = ui.html("", sanitize=False).classes("sd-body sd-dim")
+                        self.refresh_rival()
+                    with ui.column().classes("sd-card p-5 gap-2 w-full"):
+                        ui.label("How a round works").classes("sd-card-title")
+                        ui.html(self.steps_html(), sanitize=False)
+                    with ui.column().classes("sd-card p-5 gap-1 w-full"):
+                        ui.label("Under the hood").classes("sd-card-title")
+                        ui.html('<div class="sd-row"><span>Syndrome</span><span class="v" style="color:#F5A524">'
+                                'Qiskit · Aer circuit</span></div>'
+                                '<div class="sd-row"><span>Decoder</span><span class="v" style="color:#38BDF8">'
+                                'MWPM · PyMatching</span></div>'
+                                '<div class="sd-row"><span>Code</span><span class="v">rotated surface, d = 3 / 5'
+                                '</span></div>', sanitize=False)
+
+    def level_card(self, lv: dict) -> None:
+        chips = [f"d = {lv['distance']}", NOISE_SHORT[lv["mode"]], f"p = {lv['p']:.0%}"]
+        if lv["measurement_error"]:
+            chips.append(f"faulty sensors {lv['measurement_error']:.0%}")
+        chip_html = "".join(f'<span class="sd-chip">{t}</span>' for t in chips)
+        with ui.element("div").classes("sd-card sd-level").on("click", lambda lv=lv: self.start_level(lv)):
+            ui.html(f'<div class="flex items-center justify-between gap-2"><span class="sd-kicker">'
+                    f'LEVEL {lv["id"]:02d}</span><span class="flex gap-1 flex-wrap justify-end">{chip_html}</span></div>'
+                    f'<div class="sd-level-name">{lv["name"]}</div>'
+                    f'<div class="sd-level-lesson">{lv["lesson"]}</div>', sanitize=False)
+
+    @staticmethod
+    def steps_html() -> str:
+        steps = [
+            ("Read", "Lit checks show where error chains <i>end</i>, never the exact qubits."),
+            ("Mark", "Click qubits to place corrections. Checks go dark once explained."),
+            ("Submit", "The decoder solves the same round. The game reveals the real errors."),
+        ]
+        rows = "".join(
+            f'<div style="display:flex;gap:12px;padding:6px 0"><span class="sd-mono" style="color:#F5A524;'
+            f'font-size:13px;min-width:22px">{i:02d}</span><div class="sd-body"><b>{t}.</b> {d}</div></div>'
+            for i, (t, d) in enumerate(steps, 1))
+        return rows
+
+    def set_rival(self, opponent: str) -> None:
+        self.opponent = opponent
         self.refresh_rival()
+        if self.menu.visible:
+            self.set_topbar(self.top_sub.text, self.rival_pill())
 
     def refresh_rival(self) -> None:
-        self.rival_btn.text = "Rival: Smart decoder (Y-aware)" if self.opponent == "smart" else "Rival: Basic decoder"
+        smart = self.opponent == "smart"
+        self.seg_basic.classes(add="on" if not smart else "", remove="on" if smart else "")
+        self.seg_smart.classes(add="on" if smart else "", remove="on" if not smart else "")
+        self.rival_desc.content = (
+            "Links amber and blue alarms: when one qubit explains both, it guesses a <b>Y</b> error. "
+            "About 25% fewer failures on X/Y/Z noise." if smart else
+            "Solves the amber and blue puzzles separately, so it never connects them into a <b>Y</b>. "
+            "Beatable in Full Storm.")
 
     @property
     def rival(self) -> str:
@@ -137,53 +297,99 @@ class GameView:
     # ------------------------------------------------------------- game
     def build_game_screen(self) -> None:
         with self.game_screen:
-            with ui.row().classes("sd-card w-full p-4 items-center justify-between gap-4"):
-                with ui.column().classes("gap-1"):
-                    self.level_title = ui.label().classes("text-2xl font-bold text-white")
-                    self.lesson = ui.label().classes("sd-dim")
-                self.round_label = ui.label().classes("text-xl text-white")
-                self.score_html = ui.html("", sanitize=False).classes("text-right")
-            with ui.row().classes("w-full gap-6 items-start flex-col md:flex-row md:flex-nowrap"):
-                with ui.column().classes("w-full md:w-3/5 gap-3 items-center"):
-                    self.board_box = ui.column().classes("sd-board w-full items-center")
+            with ui.row().classes("w-full gap-5 items-stretch flex-col lg:flex-row lg:flex-nowrap"):
+                # board card
+                with ui.column().classes("sd-card w-full p-5 gap-3 min-w-0"):
                     with ui.row().classes("w-full items-center justify-between gap-3"):
-                        self.live = ui.html("", sanitize=False).classes("sd-text")
-                        with ui.row().classes("gap-2 no-wrap"):
-                            ui.button("Menu", on_click=lambda: self.show("menu")).props("no-caps unelevated") \
-                                .props("color=secondary")
-                            self.clear_btn = ui.button("Clear", on_click=self.clear_marks).props("no-caps unelevated") \
-                                .props("color=secondary")
-                            self.submit_btn = ui.button("Submit", on_click=self.submit).props("no-caps unelevated") \
-                                .props("color=primary")
-                with ui.column().classes("sd-card w-full md:w-2/5 p-5 gap-3 md:min-h-[560px]"):
-                    self.side_title = ui.html("", sanitize=False).classes("text-2xl font-bold")
-                    self.side_body = ui.html("", sanitize=False).classes("sd-text")
-                    ui.space()
-                    self.side_stats = ui.html("", sanitize=False).classes("sd-dim")
-                    self.next_btn = ui.button("Next round ►", on_click=self.on_next).props("no-caps unelevated") \
-                        .classes("w-full").props("color=primary").style("font-size:1.1rem")
+                        self.board_title = ui.html("", sanitize=False)
+                        self.board_meta = ui.label().classes("sd-mono sd-faint text-[12.5px]")
+                    self.board_box = ui.column().classes("sd-board w-full items-center justify-center grow")
+                    self.live = ui.html("", sanitize=False).classes("sd-mono text-[13px] w-full text-center")
+                    ui.html(self.legend_html(), sanitize=False).classes("w-full")
+                # side column
+                with ui.column().classes("w-full lg:w-[420px] lg:shrink-0 gap-4"):
+                    with ui.element("div").classes("sd-status w-full") as self.status_box:
+                        self.side_title = ui.html("", sanitize=False).classes("sd-status-title")
+                        self.side_body = ui.html("", sanitize=False).classes("sd-body")
+                    with ui.column().classes("sd-card p-5 gap-0 w-full"):
+                        self.score_html = ui.html("", sanitize=False).classes("w-full")
+                    with ui.column().classes("sd-card p-5 gap-0 w-full"):
+                        ui.label("This level").classes("sd-card-title")
+                        self.setup_html = ui.html("", sanitize=False).classes("w-full")
+                    with ui.row().classes("w-full gap-3 no-wrap mt-auto"):
+                        self.clear_btn = btn("Clear marks", self.clear_marks, "ghost", "w-[40%]")
+                        self.submit_btn = btn("Submit correction", self.submit, "primary", "grow")
+                        self.next_btn = btn("Next round →", self.on_next, "primary", "grow")
         self.img = None
         self.img_distance = 0
 
-    def set_side(self, title: str, body: str, stats: str = "") -> None:
-        self.side_title.content = f'<span style="color:#E8ECF4">{title}</span>' if "<span" not in title else title
+    @staticmethod
+    def legend_html() -> str:
+        return ('<div class="sd-legend" style="justify-content:center">'
+                f'<span><i class="sd-sw" style="background:{board.Z_LIT[0]};border:1px solid {board.Z_ON}"></i>'
+                'Z-check (sees X)</span>'
+                f'<span><i class="sd-sw" style="background:{board.X_LIT[0]};border:1px solid {board.X_ON}"></i>'
+                'X-check (sees Z)</span>'
+                f'<span><i class="sd-dot" style="background:{board.MARK["X"]}"></i>your mark</span>'
+                f'<span><i class="sd-dot" style="border:2px dashed {board.TRUE_ERROR}"></i>real error</span>'
+                f'<span><i class="sd-dot" style="background:{board.DECODER}"></i>decoder fix</span>'
+                '</div>')
+
+    def set_side(self, title: str, body: str, tone: str = "neutral") -> None:
+        color = {"good": GOOD, "bad": BAD, "warn": WARN}.get(tone, "#E6EDF6")
+        self.status_box.classes(replace=f"sd-status w-full {tone}")
+        self.side_title.content = f'<span style="color:{color}">{title}</span>'
         self.side_body.content = body
-        self.side_stats.content = stats
 
     def update_hud(self) -> None:
         if not self.level:
             return
-        self.round_label.text = f"Round {min(self.round_no, ROUNDS_PER_LEVEL)} / {ROUNDS_PER_LEVEL}"
-        self.score_html.content = (f'<div style="color:#E8ECF4;font-size:1.5rem;font-weight:700">Score {self.score}</div>'
-                                   f'<div style="color:{DIM}">You {self.player_saves} · {self.rival} {self.decoder_saves}</div>')
+        lv = self.level
+        self.set_topbar(
+            f"Level {lv['id']} · {lv['name']} · d = {lv['distance']} · {NOISE_SHORT[lv['mode']]}",
+            self.rival_pill()
+            + f'<span class="sd-pill">Round {min(self.round_no, ROUNDS_PER_LEVEL)} / {ROUNDS_PER_LEVEL}</span>'
+            + f'<span class="sd-pill">Score {self.score}</span>')
+
+        def bar(label, n, color):
+            return (f'<div class="sd-row"><span>{label}</span><span class="v">{n} / {ROUNDS_PER_LEVEL} saved</span></div>'
+                    f'<div class="sd-bar"><div style="width:{100 * n / ROUNDS_PER_LEVEL:.0f}%;background:{color}">'
+                    '</div></div>')
+
+        gain = (f'<span class="sd-mono" style="color:{GOOD if self.last_gain else DIM}">+{self.last_gain}</span>'
+                if self.revealed else '<span class="sd-mono sd-faint">–</span>')
+        self.score_html.content = (
+            '<div class="flex items-baseline justify-between"><span class="sd-card-title" style="margin:0">Scoreboard'
+            f'</span><span class="sd-display" style="font-size:26px;font-weight:700">{self.score}'
+            '<span class="sd-dim" style="font-size:13px;font-weight:500"> pts</span></span></div>'
+            + bar("You", self.player_saves, AMBER) + bar(self.rival, self.decoder_saves, CYAN)
+            + f'<div class="sd-row" style="padding-top:0"><span class="sd-dim">This round</span>{gain}</div>')
+
+    def update_setup(self) -> None:
+        lv = self.level
+        rows = [
+            ("Board", f"d = {lv['distance']} · {lv['distance'] ** 2} data qubits", "#E6EDF6"),
+            ("Noise", f"{NOISE_NAME[lv['mode']]} · p = {lv['p']:.0%}", AMBER),
+        ]
+        if lv["measurement_error"]:
+            rows.append(("Faulty sensors", f"{lv['measurement_error']:.0%} of readouts", WARN))
+        rows.append(("Rival", "MWPM · PyMatching" + (" · Y-aware" if self.opponent == "smart" else ""), CYAN))
+        self.setup_html.content = "".join(
+            f'<div class="sd-row"><span>{k}</span><span class="v" style="color:{col}">{v}</span></div>'
+            for k, v, col in rows)
+
+    def set_buttons(self, playing: bool) -> None:
+        self.submit_btn.set_visibility(playing)
+        self.next_btn.set_visibility(not playing)
+        self.clear_btn.set_enabled(playing)
 
     async def start_level(self, lv: dict) -> None:
         self.level = lv
         self.round_no = self.score = self.player_saves = self.decoder_saves = self.beat = 0
         self.y_caught_total = self.y_seen_total = 0
+        self.last_gain = 0
         self.level_finished = False
-        self.level_title.text = f"Level {lv['id']}: {lv['name']}"
-        self.lesson.text = lv["lesson"]
+        self.update_setup()
         self.show("game")
         await self.next_round()
 
@@ -194,26 +400,30 @@ class GameView:
         self.round_no += 1
         self.busy, self.round_active, self.revealed = True, False, False
         self.update_hud()
-        self.next_btn.set_visibility(False)
+        self.set_buttons(True)
+        self.submit_btn.disable()
+        self.board_meta.text = "measuring…"
         self.set_side("Measuring…", "Running the syndrome-extraction circuit on the Qiskit Aer simulator.")
         lv = self.level
         try:
+            t0 = time.perf_counter()
             self.rnd = await run.io_bound(game.new_round, lv["distance"], lv["p"], lv["mode"], lv["measurement_error"])
+            self.measure_ms = (time.perf_counter() - t0) * 1000
         except Exception as e:  # noqa: BLE001 - show any problem to the player instead of crashing
             self.busy = False
-            self.set_side(c(BAD, "Something went wrong"), str(e))
+            self.set_side("Something went wrong", str(e), "bad")
             self.level_finished = True
-            self.next_btn.text = "Back to menu"
-            self.next_btn.set_visibility(True)
+            self.next_btn.text = "Back to levels"
+            self.set_buttons(False)
             return
         self.code = self.rnd.code
         self.observed = {i for i, v in enumerate(self.rnd.observed_syndrome) if v}
         self.marks = {}
         self.busy, self.round_active = False, True
         self.submit_btn.enable()
-        self.clear_btn.enable()
+        self.board_meta.text = f"Qiskit Aer measured it in {self.measure_ms:.0f} ms"
         self.draw_board()
-        self.set_side("Your move", self.how_to_play(), self.legend())
+        self.set_side("Your move", self.how_to_play())
 
     # ------------------------------------------------------------- board
     def shown_lit(self) -> set[int]:
@@ -238,16 +448,24 @@ class GameView:
             with self.board_box:
                 self.img = ui.interactive_image(size=board.size(self.code), content=svg, sanitize=False,
                                                 on_mouse=self.on_board_mouse, events=["mousedown"]) \
-                    .classes("w-full").style(f"max-width:{110 * self.code.distance + 120}px")
+                    .classes("w-full").style(f"max-width:{max(560, 120 * self.code.distance + 140)}px")
                 self.img.on("contextmenu.prevent", lambda: None)
             self.img_distance = self.code.distance
         else:
             self.img.content = svg
+        kinds = {chk.id: chk.kind for chk in self.code.checks}
+        n_z = sum(kinds[i] == "Z" for i in lit)
+        n_x = len(lit) - n_z
+        self.board_title.content = (
+            f'<span class="sd-display" style="font-size:19px;font-weight:600">Syndrome · round {self.round_no}</span>'
+            f'<span class="sd-mono sd-dim" style="font-size:13px;margin-left:12px">'
+            f'{c(board.Z_ON, f"{n_z} amber")} · {c(board.X_ON, f"{n_x} blue")} lit</span>')
         if self.round_active:
             n = len(lit)
-            self.live.content = (c(GOOD, "All checks dark.") + " Submit when ready." if n == 0 else
-                                 f'{c(WARN, str(n))} check{"" if n == 1 else "s"} still lit · '
-                                 f'{len(self.marks)} correction{"" if len(self.marks) == 1 else "s"} marked')
+            k = len(self.marks)
+            self.live.content = (c(GOOD, "● all checks dark · press Space to submit") if n == 0 else
+                                 f'<span class="sd-dim">{c(WARN, str(n))} check{"" if n == 1 else "s"} still lit · '
+                                 f'{k} correction{"" if k == 1 else "s"} marked</span>')
 
     def on_board_mouse(self, e) -> None:
         if not self.round_active or self.busy:
@@ -280,25 +498,18 @@ class GameView:
     def how_to_play(self) -> str:
         mode = self.level["mode"]
         click = {
-            "bitflip": f"<b>Click</b> a qubit to mark an {c(board.MARK['X'], 'X')} correction (click again to remove).",
-            "phaseflip": f"<b>Click</b> a qubit to mark a {c(board.MARK['Z'], 'Z')} correction (click again to remove).",
+            "bitflip": f"<b>Click</b> a qubit to mark an {c(board.MARK['X'], 'X')} fix, click again to remove.",
+            "phaseflip": f"<b>Click</b> a qubit to mark a {c(board.MARK['Z'], 'Z')} fix, click again to remove.",
         }.get(mode, f"<b>Click</b> a qubit to cycle {c(board.MARK['X'], 'X')} → {c(board.MARK['Z'], 'Z')} → "
                     f"{c(board.MARK['Y'], 'Y')} → none.")
-        y_hint = (f"<br><br>{c(GOOD, 'Y Hunter:')} a qubit that explains an amber AND a blue alarm is probably a "
-                  "<b>Y</b> error. Mark it as Y for <b>+25</b>. The basic decoder can't connect the two colours."
+        y_hint = (f"<br><br>{c(GOOD, '<b>Y Hunter:</b>')} a qubit between an amber AND a blue alarm is probably a "
+                  "<b>Y</b>. Mark it Y for <b>+25</b>. The basic decoder can't connect the two colours."
                   if mode == "depolarizing" else "")
         sensors = (f"<br><br>{c(WARN, 'Careful: some sensors lie. A lit check may be a false alarm.')}"
                    if self.level["measurement_error"] else "")
-        return ("Noise hit some hidden qubits. The glowing checks tell you <i>where error chains end</i>.<br><br>"
-                f"{click} <b>Right-click</b> clears a qubit.<br><br>"
-                "Checks go dark once your marks explain them. Press <b>Submit</b> (or Space) when you think "
-                "you've found it." + y_hint + sensors)
-
-    @staticmethod
-    def legend() -> str:
-        return (f"{c(board.Z_ON, '■ Z-check')}: lights up for X (bit-flip) errors<br>"
-                f"{c(board.X_ON, '■ X-check')}: lights up for Z (phase-flip) errors<br>"
-                "A Y error is both, so it lights up both kinds.")
+        return ("Noise hit some hidden qubits. Glowing checks mark <i>where error chains end</i>.<br><br>"
+                f"{click} <b>Right-click</b> clears one. Checks go dark once your marks explain them, then "
+                "press <b>Submit</b> (or Space)." + y_hint + sensors)
 
     # ------------------------------------------------------------- submit & reveal
     async def submit(self) -> None:
@@ -318,7 +529,7 @@ class GameView:
         dx, dz = set(dec["x_flips"]), set(dec["z_flips"])
         dec_letters = {q: ("Y" if q in dx and q in dz else "X" if q in dx else "Z") for q in dx | dz}
         self.draw_board(truth=res["true_error"]["labels"], decoder=dec_letters, lit=set(res["true_syndrome"]))
-        self.live.content = ""
+        self.live.content = '<span class="sd-dim">revealed: real errors and the decoder\'s fix</span>'
 
         gained = 0
         if res["player"]["success"]:
@@ -334,40 +545,39 @@ class GameView:
         self.y_caught_total += res["y_caught"]
         self.y_seen_total += res["y_total"]
         self.score += gained
+        self.last_gain = gained
 
         rival = self.rival.lower()
-        title = {
-            "player_beat_decoder": c(GOOD, f"You beat the {rival}!"),
-            "both_saved": c(GOOD, "Qubit saved!"),
-            "decoder_won": c(BAD, f"The {rival} won this one"),
-        }.get(res["verdict"], c(BAD, "Logical qubit lost"))
+        title, tone = {
+            "player_beat_decoder": (f"You beat the {rival}!", "good"),
+            "both_saved": ("Qubit saved", "good"),
+            "decoder_won": (f"The {rival} won this one", "bad"),
+        }.get(res["verdict"], ("Logical qubit lost", "bad"))
 
         body = f"<b>You:</b> {self.explain(res['player'])}<br><br><b>{self.rival}:</b> {self.explain(dec)}"
         if res["y_total"]:
             n = res["y_total"]
             errs = "1 Y error" if n == 1 else f"{n} Y errors"
             if res["y_caught"] == n:
-                body += f"<br><br>{c(GOOD, 'Y Hunter!')} You spotted {errs} (bit-flip AND phase-flip on one qubit): <b>+{y_bonus}</b>."
+                body += f"<br><br>{c(GOOD, '<b>Y Hunter!</b>')} You spotted {errs} (bit-flip AND phase-flip on one qubit): <b>+{y_bonus}</b>."
             elif res["y_caught"]:
-                body += f"<br><br>{c(GOOD, 'Y Hunter:')} you caught {res['y_caught']} of {errs}: <b>+{y_bonus}</b>."
+                body += f"<br><br>{c(GOOD, '<b>Y Hunter:</b>')} you caught {res['y_caught']} of {errs}: <b>+{y_bonus}</b>."
             else:
-                body += (f"<br><br>{c(GOOD, 'Missed Y:')} this round had {errs}. A qubit lighting amber and blue "
+                body += (f"<br><br>{c(GOOD, '<b>Missed Y:</b>')} this round had {errs}. A qubit lighting amber and blue "
                          "together is a Y. Click it 3 times to mark Y (+25 each).")
             body += f" The {rival} fixed {res['y_caught_by_decoder']} of them as Y."
         truth_x, truth_z = set(res["true_error"]["x"]), set(res["true_error"]["z"])
         if dec["success"] and (dx != truth_x or dz != truth_z):
-            body += (f"<br><br>{c(CYAN, 'Notice:')} the decoder's fix isn't the same as the real error, but it still "
-                     "works. The difference is a stabilizer (a check pattern), and that doesn't change the stored data.")
+            body += (f"<br><br>{c(CYAN, '<b>Notice:</b>')} the decoder's fix isn't the same as the real error, but it "
+                     "still works. The difference is a stabilizer (a check pattern), and that doesn't change the "
+                     "stored data.")
         if self.level["measurement_error"] and self.observed != set(res["true_syndrome"]):
-            body += f"<br><br>{c(WARN, 'Some sensors lied this round:')} the lit checks you saw weren't the true syndrome."
+            body += f"<br><br>{c(WARN, '<b>Some sensors lied this round:</b>')} the lit checks you saw weren't the true syndrome."
 
-        stats = (f"{c(board.TRUE_ERROR, '○ red ring')} = where the real error was<br>"
-                 f"{c(CYAN, '● cyan badge')} = decoder's correction<br><br>"
-                 f"+{gained} points · You {self.player_saves} vs {self.rival} {self.decoder_saves}")
-        self.set_side(title, body, stats)
+        self.set_side(title, body, tone)
         self.update_hud()
-        self.next_btn.text = "Finish level ►" if self.round_no >= ROUNDS_PER_LEVEL else "Next round ►"
-        self.next_btn.set_visibility(True)
+        self.next_btn.text = "Finish level →" if self.round_no >= ROUNDS_PER_LEVEL else "Next round →"
+        self.set_buttons(False)
 
     @staticmethod
     def explain(j: dict) -> str:
@@ -391,18 +601,17 @@ class GameView:
         self.level_finished, self.round_active = True, False
         rival = self.rival.lower()
         if self.player_saves > self.decoder_saves:
-            verdict = c(GOOD, f"You out-decoded the {rival}!")
+            verdict, tone = f"You out-decoded the {rival}!", "good"
         elif self.player_saves == self.decoder_saves:
-            verdict = c(WARN, f"A tie with the {rival}.")
+            verdict, tone = f"A tie with the {rival}.", "warn"
         else:
-            verdict = c(BAD, f"The {rival} wins this level.")
-        stats = (f"Score {self.score}<br>You saved {self.player_saves}/{ROUNDS_PER_LEVEL} · {self.rival} saved "
-                 f"{self.decoder_saves}/{ROUNDS_PER_LEVEL}<br>Rounds where you beat it: {self.beat}")
-        if self.y_seen_total:
-            stats += f"<br>Y errors caught: {self.y_caught_total}/{self.y_seen_total}"
-        self.set_side(f"Level {self.level['id']} complete", verdict + "<br><br>" + self.level["lesson"], stats)
+            verdict, tone = f"The {rival} wins this level.", "bad"
+        stats = (f"Rounds where you beat it: <b>{self.beat}</b>"
+                 + (f"<br>Y errors caught: <b>{self.y_caught_total}/{self.y_seen_total}</b>" if self.y_seen_total else ""))
+        self.set_side(f"Level {self.level['id']} complete", f"<b>{verdict}</b><br><br>{self.level['lesson']}<br><br>"
+                      f'<span class="sd-dim">{stats}</span>', tone)
         self.next_btn.text = "Back to levels"
-        self.next_btn.set_visibility(True)
+        self.set_buttons(False)
 
     # ------------------------------------------------------------- keyboard
     async def on_key(self, e) -> None:
@@ -423,46 +632,55 @@ class GameView:
     # =====================================================================
     def build_lab(self) -> None:
         with self.lab:
-            ui.label("THRESHOLD LAB").classes("sd-title")
-            self.lab_subtitle = ui.label().classes("sd-dim text-lg")
-            with ui.row().classes("w-full gap-6 items-stretch flex-col md:flex-row md:flex-nowrap"):
-                with ui.column().classes("sd-card w-full md:w-3/5 p-4"):
-                    self.chart = ui.echart(self.empty_chart()).classes("w-full h-[560px]")
-                with ui.column().classes("w-full md:w-2/5 gap-4"):
-                    with ui.column().classes("sd-card p-5 w-full grow"):
-                        self.lab_info = ui.html("", sanitize=False).classes("sd-text")
-                    with ui.row().classes("w-full gap-2 no-wrap"):
-                        ui.button("◄ Back", on_click=lambda: self.show("menu")).props("no-caps unelevated") \
-                            .classes("grow").props("color=secondary")
-                        ui.button("Bit-flip", on_click=lambda: self.open_lab(False)).props("no-caps unelevated") \
-                            .classes("grow").props("color=primary")
-                        ui.button("Basic vs Smart", on_click=lambda: self.open_lab(True)).props("no-caps unelevated") \
-                            .classes("grow").props("color=primary")
+            with ui.column().classes("gap-2"):
+                ui.html('<div class="sd-kicker">THRESHOLD LAB</div>', sanitize=False)
+                self.lab_subtitle = ui.label().classes("sd-display text-[30px] font-bold leading-tight") \
+                    .style("color:#E6EDF6")
+            with ui.row().classes("w-full gap-5 items-stretch flex-col lg:flex-row lg:flex-nowrap"):
+                with ui.column().classes("sd-card w-full p-5 gap-2 min-w-0"):
+                    with ui.row().classes("w-full items-center justify-between gap-3"):
+                        ui.label("Logical error rate vs physical error rate").classes("sd-display text-[18px] font-semibold")
+                        with ui.element("div").classes("sd-seg"):
+                            self.lab_seg_a = ui.button("Bit-flip", on_click=lambda: self.open_lab(False), color=None) \
+                                .props("flat no-caps").classes("px-4")
+                            self.lab_seg_b = ui.button("Basic vs Smart", on_click=lambda: self.open_lab(True), color=None) \
+                                .props("flat no-caps").classes("px-4")
+                    self.chart = ui.echart(self.empty_chart()).classes("w-full h-[540px]")
+                with ui.column().classes("sd-card w-full lg:w-[420px] lg:shrink-0 p-5"):
+                    ui.label("What it shows").classes("sd-card-title")
+                    self.lab_info = ui.html("", sanitize=False).classes("sd-body")
 
     @staticmethod
     def empty_chart() -> dict:
         pct = "v => Math.round(v * 100) + '%'"
+        mono = "'JetBrains Mono', Consolas, monospace"
+        axis = {"axisLabel": {"color": DIM, ":formatter": pct, "fontFamily": mono},
+                "axisLine": {"lineStyle": {"color": "#2C3A4F"}},
+                "splitLine": {"lineStyle": {"color": "#1A2433"}},
+                "nameTextStyle": {"color": "#C9D3E0", "fontSize": 13}}
         return {
             "backgroundColor": "transparent",
             "animation": False,
-            "grid": {"left": 70, "right": 90, "top": 50, "bottom": 70},
-            "tooltip": {"trigger": "axis", ":valueFormatter": "v => (v * 100).toFixed(1) + '%'"},
-            "legend": {"top": 0, "textStyle": {"color": "#E8ECF4"}},
+            "textStyle": {"fontFamily": "'Inter', 'Segoe UI', sans-serif"},
+            "grid": {"left": 70, "right": 40, "top": 56, "bottom": 70},
+            "tooltip": {"trigger": "axis", ":valueFormatter": "v => (v * 100).toFixed(1) + '%'",
+                        "backgroundColor": "#111823", "borderColor": "#2C3A4F", "textStyle": {"color": "#E6EDF6"}},
+            "legend": {"top": 0, "textStyle": {"color": "#C9D3E0", "fontFamily": mono}, "icon": "roundRect"},
             "xAxis": {"type": "value", "min": 0, "max": 0.17, "name": "physical error rate p (chance each qubit flips)",
-                      "nameLocation": "middle", "nameGap": 40, "nameTextStyle": {"color": "#E8ECF4", "fontSize": 14},
-                      "axisLabel": {"color": DIM, ":formatter": pct}, "splitLine": {"lineStyle": {"color": "#222B40"}}},
+                      "nameLocation": "middle", "nameGap": 40, **axis},
             "yAxis": {"type": "value", "min": 0, "max": 0.35, "name": "logical error rate (data lost)",
-                      "nameLocation": "middle", "nameGap": 50, "nameTextStyle": {"color": "#E8ECF4", "fontSize": 14},
-                      "axisLabel": {"color": DIM, ":formatter": pct}, "splitLine": {"lineStyle": {"color": "#222B40"}}},
+                      "nameLocation": "middle", "nameGap": 50, **axis},
             "series": [],
         }
 
     async def open_lab(self, mixed: bool) -> None:
         self.lab_mixed = mixed
         self.show("lab")
+        self.lab_seg_a.classes(add="" if mixed else "on", remove="on" if mixed else "")
+        self.lab_seg_b.classes(add="on" if mixed else "", remove="" if mixed else "on")
         self.lab_subtitle.text = ("Mixed X/Y/Z noise: does linking amber and blue alarms beat the basic decoder?"
-                                  if mixed else "Does a bigger surface code always protect better? Let's measure it.")
-        self.lab_info.content = "Simulating thousands of rounds for each code size…"
+                                  if mixed else "Does a bigger surface code always protect better?")
+        self.lab_info.content = '<span class="sd-dim">Simulating thousands of rounds for each code size…</span>'
         preset = LAB_MIXED if mixed else LAB_BITFLIP
         r = await run.io_bound(game.threshold, **preset)
         if self.lab_mixed != mixed:
@@ -474,7 +692,7 @@ class GameView:
         opts = self.empty_chart()
         series = [{  # unprotected qubit: fails with probability p
             "name": "no code", "type": "line", "data": [[0, 0], [0.17, 0.17]], "symbol": "none",
-            "lineStyle": {"color": "#5B6478", "type": "dotted", "width": 1.5}, "itemStyle": {"color": "#5B6478"},
+            "lineStyle": {"color": "#5B6779", "type": "dotted", "width": 1.5}, "itemStyle": {"color": "#5B6779"},
         }]
         for curve in r["curves"]:
             d, smart = curve["distance"], curve["decoder"] == "smart"
@@ -482,9 +700,9 @@ class GameView:
             dashed = mixed and not smart
             series.append({
                 "name": name, "type": "line", "data": [[p, v] for p, v in zip(ps, curve["logical_error_rate"])],
-                "symbolSize": 6, "itemStyle": {"color": DIST_COLOR.get(d, "#ccc")},
-                "lineStyle": {"width": 2 if dashed else 4, "type": "dashed" if dashed else "solid",
-                              "opacity": 0.7 if dashed else 1},
+                "symbolSize": 7, "itemStyle": {"color": DIST_COLOR.get(d, "#ccc")},
+                "lineStyle": {"width": 2 if dashed else 3.5, "type": "dashed" if dashed else "solid",
+                              "opacity": 0.65 if dashed else 1},
             })
         info = ""
         if not mixed:
@@ -494,18 +712,21 @@ class GameView:
                 if d0 < 0 <= d1:
                     pc = ps[k] + (ps[k + 1] - ps[k]) * d0 / (d0 - d1)
                     series[1]["markLine"] = {
-                        "symbol": "none", "lineStyle": {"color": WARN, "width": 2, "type": "solid"},
-                        "label": {"formatter": f"threshold ≈ {pc:.1%}", "color": WARN, "fontSize": 14},
+                        "symbol": "none", "lineStyle": {"color": AMBER, "width": 1.5, "type": "solid"},
+                        "label": {"formatter": f"threshold ≈ {pc:.1%}", "color": AMBER, "fontSize": 13,
+                                  "fontFamily": "'JetBrains Mono', monospace"},
                         "data": [{"xAxis": pc}],
                     }
-                    info = f"The curves cross near {c(WARN, f'p ≈ {pc:.1%}')}: the <b>threshold</b>.<br><br>"
+                    info = (f'<div class="sd-display" style="font-size:34px;font-weight:700;color:{AMBER}">'
+                            f'p ≈ {pc:.1%}</div><div class="sd-dim" style="margin-bottom:14px">where the curves cross: '
+                            "the <b>threshold</b></div>")
                     break
             info += ("<b>Left of the threshold</b>, bigger codes (d = 7) lose data far less often than small ones: "
                      "adding qubits helps.<br><br><b>Right of it</b>, bigger codes are <i>worse</i>: more qubits means "
                      "more places for errors to pile up.<br><br>That's why real quantum computers must push hardware "
                      "error rates below threshold <i>before</i> scaling up.<br><br>"
-                     f'<span style="color:{DIM};font-size:0.85rem">{r["shots"]:,} simulated rounds per point · '
-                     "bit-flip noise · MWPM decoder (PyMatching)</span>")
+                     f'<span class="sd-mono sd-faint" style="font-size:12px">{r["shots"]:,} simulated rounds per point · '
+                     "bit-flip noise · MWPM (PyMatching)</span>")
         else:
             d_max = max(cv["distance"] for cv in r["curves"])
             basic = next(cv for cv in r["curves"] if cv["distance"] == d_max and cv["decoder"] == "basic")
@@ -513,14 +734,17 @@ class GameView:
             k = min(range(len(ps)), key=lambda i: abs(ps[i] - 0.10))
             b, s = basic["logical_error_rate"][k], smart["logical_error_rate"][k]
             gain = 1 - s / b if b else 0
-            info = ("<b>Solid lines</b> = smart (Y-aware) decoder.<br><b>Dashed lines</b> = basic decoder, on the same "
+            info = (f'<div class="sd-display" style="font-size:34px;font-weight:700;color:{GOOD}">{gain:.0%} fewer'
+                    f'</div><div class="sd-dim" style="margin-bottom:14px">failures for the smart decoder at '
+                    f"p = {ps[k]:.0%}, d = {d_max}</div>"
+                    "<b>Solid lines</b> = smart (Y-aware) decoder. <b>Dashed lines</b> = basic decoder, on the same "
                     "random errors.<br><br>"
-                    f"At p = {ps[k]:.0%} on the {d_max}×{d_max} code the basic decoder loses the data in {c(BAD, f'{b:.1%}')} "
-                    f"of rounds, the smart one in {c(GOOD, f'{s:.1%}')}: <b>{gain:.0%} fewer failures</b>.<br><br>"
+                    f"On the {d_max}×{d_max} code the basic decoder loses the data in {c(BAD, f'{b:.1%}')} of rounds, "
+                    f"the smart one in {c(GOOD, f'{s:.1%}')}.<br><br>"
                     "The smart decoder links amber and blue alarms: when one qubit explains both, it's probably a Y "
                     "error. The bigger the board, the more ambiguous patterns that clue resolves.<br><br>"
                     "This is the weakness you can exploit in <b>Full Storm</b> against the basic decoder.<br><br>"
-                    f'<span style="color:{DIM};font-size:0.85rem">{r["shots"]:,} simulated rounds per point · '
+                    f'<span class="sd-mono sd-faint" style="font-size:12px">{r["shots"]:,} simulated rounds per point · '
                     "X/Y/Z noise · PyMatching</span>")
         opts["series"] = series
         self.chart.options.clear()
