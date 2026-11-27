@@ -118,5 +118,8 @@ def test_api_other_endpoints():
     assert client.get("/layout/5").json()["num_data"] == 25
     assert client.get("/layout/4").status_code == 400
     assert client.post("/round/nope/submit", json={}).status_code == 404
+    # level 0 = custom settings (the docs page's auto-filled body uses 0)
+    assert client.post("/round", json={"level": 0, "distance": 3, "seed": 0}).status_code == 200
+    assert client.post("/round", json={"level": 99}).status_code == 400
     t = client.post("/threshold", json={"distances": [3], "physical_error_rates": [0.05], "shots": 200})
     assert t.status_code == 200

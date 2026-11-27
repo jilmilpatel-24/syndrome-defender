@@ -23,7 +23,19 @@ Mode = Literal["bitflip", "phaseflip", "depolarizing"]
 
 
 class RoundRequest(BaseModel):
-    level: int | None = Field(None, description="Use a predefined level (overrides the fields below)")
+    model_config = {
+        "json_schema_extra": {
+            "examples": [
+                {"level": 1},
+                {"distance": 3, "p": 0.08, "mode": "depolarizing"},
+            ]
+        }
+    }
+
+    level: int | None = Field(
+        None,
+        description="Predefined level 1-7 (overrides the fields below). Leave out, or use 0, for custom settings.",
+    )
     distance: int = 3
     p: float = Field(0.05, ge=0.0, le=0.5)
     mode: Mode = "bitflip"
@@ -72,11 +84,12 @@ def layout(distance: int) -> dict:
 @app.post("/round")
 def new_round(req: RoundRequest) -> dict:
     params = req.model_dump()
-    if req.level is not None:
+    if req.level:  # None or 0 -> custom settings
         try:
             lv = game.level(req.level)
         except KeyError:
-            raise HTTPException(404, f"unknown level {req.level}")
+            ids = [lv["id"] for lv in game.LEVELS]
+            raise HTTPException(400, f"unknown level {req.level}; choose one of {ids} or 0 for custom")
         params.update({k: lv[k] for k in ("distance", "p", "mode", "measurement_error")})
     params.pop("level")
     try:
