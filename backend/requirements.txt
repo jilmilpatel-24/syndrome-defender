@@ -1,6 +1,5 @@
 qiskit>=1.2
 qiskit-aer>=0.15
-stim>=1.14
 pymatching>=2.2
 numpy>=1.26
 fastapi>=0.110

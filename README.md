@@ -14,7 +14,7 @@ The last level shows the **threshold**: bigger codes only help when the physical
 ```
 ┌──────────── Unity (C#) ────────────┐        ┌────── Python backend ─────┐
 │ Qubit grid, clicks, animations     │  HTTP  │ Qiskit / Aer  → noise     │
-│ Score, levels, tutorial screens    │ ◄────► │ Stim          → syndromes │
+│ Score, levels, tutorial screens    │ ◄────► │ Qiskit circuit→ syndromes │
 │ UnityWebRequest → localhost:8000   │  JSON  │ PyMatching    → decoder   │
 └────────────────────────────────────┘        └───────────────────────────┘
 ```
