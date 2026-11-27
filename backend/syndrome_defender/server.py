@@ -6,6 +6,8 @@ Docs: http://localhost:8000/docs
 
 from __future__ import annotations
 
+import threading
+from contextlib import asynccontextmanager
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException
@@ -16,7 +18,27 @@ from pydantic import BaseModel, Field
 from . import game
 from .surface_code import build
 
-app = FastAPI(title="Syndrome Defender backend", version="0.1.0")
+# The two charts the Unity Threshold Lab asks for. They are computed in the background
+# when the server starts, so the game shows them instantly (results are cached).
+PHYSICAL_RATES = [0.02, 0.04, 0.06, 0.08, 0.10, 0.12, 0.14, 0.16]
+LAB_PRESETS = [
+    dict(distances=[3, 5, 7], ps=PHYSICAL_RATES, mode="bitflip", shots=20000, decoders=["basic"]),
+    dict(distances=[3, 5, 7], ps=PHYSICAL_RATES, mode="depolarizing", shots=3000, decoders=["basic", "smart"]),
+]
+
+
+def _warm_cache() -> None:
+    for preset in LAB_PRESETS:
+        game.threshold(**preset)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    threading.Thread(target=_warm_cache, daemon=True).start()
+    yield
+
+
+app = FastAPI(title="Syndrome Defender backend", version="0.2.0", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 Mode = Literal["bitflip", "phaseflip", "depolarizing"]
@@ -48,6 +70,7 @@ class RoundRequest(BaseModel):
 class SubmitRequest(BaseModel):
     x_flips: list[int] = []
     z_flips: list[int] = []
+    opponent: Literal["basic", "smart"] = Field("basic", description="basic MWPM, or smart = Y-aware MWPM")
 
 
 class ThresholdRequest(BaseModel):
@@ -55,6 +78,7 @@ class ThresholdRequest(BaseModel):
     physical_error_rates: list[float] = [0.02, 0.04, 0.06, 0.08, 0.10, 0.12, 0.14, 0.16]
     mode: Mode = "bitflip"
     shots: int = Field(5000, ge=100, le=200_000)
+    decoders: list[Literal["basic", "smart"]] = ["basic"]
 
 
 @app.get("/", include_in_schema=False)
@@ -110,7 +134,7 @@ def new_round(req: RoundRequest) -> dict:
 @app.post("/round/{round_id}/submit")
 def submit(round_id: str, req: SubmitRequest) -> dict:
     try:
-        return game.submit(round_id, req.x_flips, req.z_flips)
+        return game.submit(round_id, req.x_flips, req.z_flips, req.opponent)
     except KeyError:
         raise HTTPException(404, "unknown round_id")
     except ValueError as e:
@@ -122,4 +146,6 @@ def threshold(req: ThresholdRequest) -> dict:
     for d in req.distances:
         if d < 3 or d % 2 == 0 or d > 15:
             raise HTTPException(400, "distances must be odd numbers between 3 and 15")
-    return game.threshold(req.distances, req.physical_error_rates, req.mode, req.shots)
+    # round the rates so 0.1 sent as 0.10000000149 (a C# float) hits the same cache entry
+    ps = [round(p, 6) for p in req.physical_error_rates]
+    return game.threshold(req.distances, ps, req.mode, req.shots, req.decoders)

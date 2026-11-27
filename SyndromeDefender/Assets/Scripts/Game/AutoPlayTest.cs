@@ -36,6 +36,7 @@ namespace SyndromeDefender.Game
             yield return WaitUntil(() => gm.LevelsLoaded, 15);
             yield return Shot("1_menu");
 
+            gm.DebugSetOpponent("smart");
             gm.DebugStartLevel(4);  // depolarizing: shows X, Z and both check colours
             yield return WaitUntil(() => gm.RoundActive, 20);
             yield return Shot("2_round");
@@ -59,9 +60,13 @@ namespace SyndromeDefender.Game
             yield return WaitUntil(() => gm.RoundActive, 20);
             yield return Shot("5_distance5");
 
-            gm.DebugThreshold();
+            gm.DebugThreshold(false);
             yield return new WaitForSeconds(4f);
             yield return Shot("6_threshold");
+
+            gm.DebugThreshold(true);
+            yield return new WaitForSeconds(6f);
+            yield return Shot("7_basic_vs_smart");
 
             Debug.Log("[AutoPlayTest] done -> " + outDir);
             Application.Quit();

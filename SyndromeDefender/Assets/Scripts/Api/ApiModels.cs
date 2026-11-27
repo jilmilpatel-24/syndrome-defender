@@ -48,7 +48,7 @@ namespace SyndromeDefender.Api
         public Layout layout;
     }
 
-    [Serializable] public class SubmitRequest { public int[] x_flips; public int[] z_flips; }
+    [Serializable] public class SubmitRequest { public int[] x_flips; public int[] z_flips; public string opponent; }
 
     [Serializable]
     public class JudgeResult
@@ -69,6 +69,10 @@ namespace SyndromeDefender.Api
     public class SubmitResponse
     {
         public string round_id;
+        public string opponent;          // "basic" | "smart"
+        public int y_total;              // Y errors that really happened this round
+        public int y_caught;             // ...that the player marked as Y
+        public int y_caught_by_decoder;  // ...that the decoder fixed as Y
         public JudgeResult player;
         public JudgeResult decoder;
         public string verdict;   // "player_beat_decoder" | "decoder_won" | "both_saved" | "both_failed"
@@ -97,9 +101,10 @@ namespace SyndromeDefender.Api
         public float[] physical_error_rates;
         public string mode;
         public int shots;
+        public string[] decoders;
     }
 
-    [Serializable] public class Curve { public int distance; public float[] logical_error_rate; }
+    [Serializable] public class Curve { public int distance; public string decoder; public float[] logical_error_rate; }
 
     [Serializable]
     public class ThresholdResponse

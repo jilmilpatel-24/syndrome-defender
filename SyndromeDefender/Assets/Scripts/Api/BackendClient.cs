@@ -14,7 +14,7 @@ namespace SyndromeDefender.Api
         public string baseUrl = "http://127.0.0.1:8000";
 
         [Tooltip("Seconds before a request is considered failed")]
-        public int timeoutSeconds = 20;
+        public int timeoutSeconds = 60;
 
         public IEnumerator Get<T>(string path, Action<T> onOk, Action<string> onFail)
         {

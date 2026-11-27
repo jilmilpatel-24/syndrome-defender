@@ -123,3 +123,56 @@ def test_api_other_endpoints():
     assert client.post("/round", json={"level": 99}).status_code == 400
     t = client.post("/threshold", json={"distances": [3], "physical_error_rates": [0.05], "shots": 200})
     assert t.status_code == 200
+
+
+# ---------------- smart (Y-aware) decoder & Y Hunter ----------------
+@pytest.mark.parametrize("d", [3, 5])
+def test_smart_decoder_fixes_every_single_error(d):
+    code = build(d)
+    for qb in range(code.num_data):
+        for x_bit, z_bit in ((1, 0), (0, 1), (1, 1)):  # X, Z and Y
+            x = np.zeros(code.num_data, dtype=np.uint8)
+            z = np.zeros(code.num_data, dtype=np.uint8)
+            x[qb], z[qb] = x_bit, z_bit
+            cx, cz = decoder.decode_smart(code, code.syndrome(x, z), 0.1, "depolarizing")
+            assert code.lit_checks(x ^ cx, z ^ cz) == []
+            flips = code.logical_flips(x ^ cx, z ^ cz)
+            assert not flips["x_logical_flip"] and not flips["z_logical_flip"]
+
+
+def test_smart_equals_basic_without_y_errors():
+    code = build(5)
+    rng = np.random.default_rng(0)
+    for _ in range(30):
+        err = noise.sample_error(code, 0.1, "bitflip", rng)
+        syn = code.syndrome(err.x, err.z)
+        bx, bz = decoder.decode(code, syn)
+        sx, sz = decoder.decode_smart(code, syn, 0.1, "bitflip")
+        assert np.array_equal(bx, sx) and np.array_equal(bz, sz)
+
+
+def test_smart_decoder_beats_basic_on_depolarizing_noise():
+    res = game.threshold([5], [0.08, 0.12], "depolarizing", shots=4000, decoders=["basic", "smart"])
+    basic = next(c for c in res["curves"] if c["decoder"] == "basic")["logical_error_rate"]
+    smart = next(c for c in res["curves"] if c["decoder"] == "smart")["logical_error_rate"]
+    assert sum(smart) < sum(basic)
+
+
+def test_api_y_hunter_counts_caught_y_errors():
+    # find a seed whose round on level 4 (depolarizing) contains a Y error
+    for seed in range(200):
+        body = client.post("/round", json={"level": 4, "seed": seed, "backend": "numpy"}).json()
+        rnd = game.get_round(body["round_id"])
+        ys = np.flatnonzero(rnd.error.x & rnd.error.z)
+        if len(ys):
+            break
+    else:
+        pytest.skip("no Y error found")
+    xs = [int(i) for i in np.flatnonzero(rnd.error.x)]
+    zs = [int(i) for i in np.flatnonzero(rnd.error.z)]
+    res = client.post(f"/round/{body['round_id']}/submit",
+                      json={"x_flips": xs, "z_flips": zs, "opponent": "smart"}).json()
+    assert res["opponent"] == "smart"
+    assert res["y_total"] == len(ys) == res["y_caught"]
+    assert res["player"]["outcome"] == "saved"
+    assert client.post(f"/round/{body['round_id']}/submit", json={"opponent": "nope"}).status_code == 422

@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 from collections import OrderedDict
 from dataclasses import dataclass
+from functools import lru_cache
 
 import numpy as np
 
@@ -152,11 +153,18 @@ def _judge(code: SurfaceCode, err: noise.PauliError, x_corr: np.ndarray, z_corr:
     }
 
 
-def submit(round_id: str, x_flips: list[int], z_flips: list[int]) -> dict:
+def submit(round_id: str, x_flips: list[int], z_flips: list[int], opponent: str = "basic") -> dict:
+    if opponent not in decoder.DECODERS:
+        raise ValueError(f"opponent must be one of {decoder.DECODERS}")
     rnd = get_round(round_id)
     code = rnd.code
-    player = _judge(code, rnd.error, _to_vec(code.num_data, x_flips), _to_vec(code.num_data, z_flips))
-    dx, dz = decoder.decode(code, rnd.observed_syndrome)
+    px = _to_vec(code.num_data, x_flips)
+    pz = _to_vec(code.num_data, z_flips)
+    player = _judge(code, rnd.error, px, pz)
+    if opponent == "smart":
+        dx, dz = decoder.decode_smart(code, rnd.observed_syndrome, rnd.params["p"], rnd.params["mode"])
+    else:
+        dx, dz = decoder.decode(code, rnd.observed_syndrome)
     dec = _judge(code, rnd.error, dx, dz)
     rnd.submitted = True
 
@@ -169,11 +177,20 @@ def submit(round_id: str, x_flips: list[int], z_flips: list[int]) -> dict:
     else:
         verdict = "both_failed"
 
+    # Y Hunter: qubits that truly had a Y error and that the player marked as Y (X + Z)
+    true_y = (rnd.error.x & rnd.error.z).astype(bool)
+    player_y = (px & pz).astype(bool)
+    decoder_y = (dx & dz).astype(bool)
+
     return {
         "round_id": round_id,
+        "opponent": opponent,
         "player": player,
         "decoder": dec,
         "verdict": verdict,
+        "y_total": int(true_y.sum()),
+        "y_caught": int((true_y & player_y).sum()),
+        "y_caught_by_decoder": int((true_y & decoder_y).sum()),
         "true_error": {
             "x": [int(i) for i in np.flatnonzero(rnd.error.x)],
             "z": [int(i) for i in np.flatnonzero(rnd.error.z)],
@@ -183,15 +200,16 @@ def submit(round_id: str, x_flips: list[int], z_flips: list[int]) -> dict:
     }
 
 
-def threshold(distances: list[int], ps: list[float], mode: str, shots: int, seed: int = 7) -> dict:
-    """Logical error rate of the MWPM decoder vs. physical error rate (fast numpy path)."""
-    rng = np.random.default_rng(seed)
+@lru_cache(maxsize=64)
+def _threshold_cached(distances: tuple, ps: tuple, mode: str, shots: int, decoders: tuple, seed: int) -> dict:
     curves = []
     for d in distances:
         code = build(d)
         n = code.num_data
-        rates = []
-        for p in ps:
+        rates = {name: [] for name in decoders}
+        for i, p in enumerate(ps):
+            # same random errors for every decoder -> a fair comparison
+            rng = np.random.default_rng([seed, d, i])
             hit = rng.random((shots, n)) < p
             if mode == "bitflip":
                 x, z = hit, np.zeros_like(hit)
@@ -204,9 +222,25 @@ def threshold(distances: list[int], ps: list[float], mode: str, shots: int, seed
             z = z.astype(np.uint8)
             syn_z = (x @ code.hz.T) % 2
             syn_x = (z @ code.hx.T) % 2
-            cx, cz = decoder.decode_batch(code, syn_z, syn_x)
-            fail_x = ((x ^ cx) @ code.logical_z) % 2
-            fail_z = ((z ^ cz) @ code.logical_x) % 2
-            rates.append(float(np.mean(fail_x | fail_z)))
-        curves.append({"distance": d, "logical_error_rate": rates})
-    return {"mode": mode, "shots": shots, "physical_error_rate": ps, "curves": curves}
+            for name in decoders:
+                if name == "smart" and mode == "depolarizing":
+                    cx, cz = decoder.decode_batch_smart(code, syn_z, syn_x, p)
+                else:
+                    cx, cz = decoder.decode_batch(code, syn_z, syn_x)
+                fail_x = ((x ^ cx) @ code.logical_z) % 2
+                fail_z = ((z ^ cz) @ code.logical_x) % 2
+                rates[name].append(float(np.mean(fail_x | fail_z)))
+        for name in decoders:
+            curves.append({"distance": d, "decoder": name, "logical_error_rate": rates[name]})
+    return {"mode": mode, "shots": shots, "physical_error_rate": list(ps), "curves": curves}
+
+
+def threshold(distances: list[int], ps: list[float], mode: str, shots: int,
+              decoders: list[str] | None = None, seed: int = 7) -> dict:
+    """Logical error rate vs. physical error rate, per code distance and decoder.
+    Results are cached, so asking twice is instant."""
+    decoders = decoders or ["basic"]
+    for name in decoders:
+        if name not in decoder.DECODERS:
+            raise ValueError(f"decoder must be one of {decoder.DECODERS}")
+    return _threshold_cached(tuple(distances), tuple(ps), mode, shots, tuple(decoders), seed)

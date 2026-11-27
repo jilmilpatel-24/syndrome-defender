@@ -27,13 +27,18 @@ namespace SyndromeDefender.Game
         // --- UI -----------------------------------------------------------
         RectTransform canvasRoot, menu, hud, side, threshold, levelList, chartArea;
         Text menuStatus, levelTitle, roundText, scoreText, lessonText, liveText;
-        Text sideTitle, sideBody, sideStats, chartInfo;
-        Button submitBtn, clearBtn, nextBtn, retryBtn;
+        Text sideTitle, sideBody, sideStats, chartInfo, labSubtitle;
+        Button submitBtn, clearBtn, nextBtn, retryBtn, rivalBtn;
 
         // --- state --------------------------------------------------------
         LevelInfo[] levels = new LevelInfo[0];
         LevelInfo level;
         int roundNo, score, playerSaves, decoderSaves, beatDecoder;
+        int yCaughtTotal, ySeenTotal;
+
+        // Which decoder the player competes against: "basic" MWPM or "smart" (Y-aware) MWPM
+        static string opponent = "basic";
+        static string RivalName => opponent == "smart" ? "Smart decoder" : "Basic decoder";
         RoundResponse round;
         bool[] observed;
         readonly Dictionary<int, string> marks = new();
@@ -49,7 +54,8 @@ namespace SyndromeDefender.Game
         public void DebugClick(int qubit) => OnQubitClicked(qubit);
         public void DebugSubmit() => Submit();
         public void DebugNext() => OnNext();
-        public void DebugThreshold() => ShowThreshold();
+        public void DebugThreshold(bool mixed = false) => ShowThreshold(mixed);
+        public void DebugSetOpponent(string o) { opponent = o; RefreshRivalButton(); }
 
         // ===================================================================
         void Start()
@@ -161,6 +167,7 @@ namespace SyndromeDefender.Game
             level = lv;
             roundNo = 0;
             score = playerSaves = decoderSaves = beatDecoder = 0;
+            yCaughtTotal = ySeenTotal = 0;
             levelFinished = false;
             menu.gameObject.SetActive(false);
             threshold.gameObject.SetActive(false);
@@ -219,13 +226,17 @@ namespace SyndromeDefender.Game
                 "phaseflip" => "<b>Click</b> a qubit to mark a <color=#B57BFF>Z</color> correction (click again to remove).",
                 _ => "<b>Click</b> a qubit to cycle <color=#FF6B6B>X</color> → <color=#B57BFF>Z</color> → <color=#4ADE80>Y</color> → none.",
             };
+            string yHint = level.mode == "depolarizing"
+                ? "\n\n<color=#4ADE80>Y Hunter:</color> a qubit that explains an amber AND a blue alarm is probably a <b>Y</b> error. " +
+                  "Mark it as Y for <b>+25</b>. The basic decoder can't connect the two colours."
+                : "";
             string sensors = level.measurement_error > 0
                 ? "\n\n<color=#FFC857>Careful: some sensors lie. A lit check may be a false alarm.</color>"
                 : "";
             return "Noise hit some hidden qubits. The glowing checks tell you <i>where error chains end</i>.\n\n" +
                    click + " <b>Right-click</b> clears a qubit.\n\n" +
                    "Checks go dark once your marks explain them. Press <b>Submit</b> (or Space) when you think you've found it." +
-                   sensors;
+                   yHint + sensors;
         }
 
         static string Legend() =>
@@ -305,6 +316,7 @@ namespace SyndromeDefender.Game
             {
                 x_flips = marks.Where(kv => kv.Value == "X" || kv.Value == "Y").Select(kv => kv.Key).ToArray(),
                 z_flips = marks.Where(kv => kv.Value == "Z" || kv.Value == "Y").Select(kv => kv.Key).ToArray(),
+                opponent = opponent,
             };
             StartCoroutine(api.Post<SubmitResponse>($"/round/{round.round_id}/submit", JsonUtility.ToJson(req), OnResult, err =>
             {
@@ -329,17 +341,34 @@ namespace SyndromeDefender.Game
             if (res.player.success) { playerSaves++; gained += 100; }
             if (res.decoder.success) decoderSaves++;
             if (res.verdict == "player_beat_decoder") { beatDecoder++; gained += 50; }
+            int yBonus = 25 * res.y_caught;
+            gained += yBonus;
+            yCaughtTotal += res.y_caught;
+            ySeenTotal += res.y_total;
             score += gained;
 
             string title = res.verdict switch
             {
-                "player_beat_decoder" => "<color=#4ADE80>You beat the decoder!</color>",
+                "player_beat_decoder" => $"<color=#4ADE80>You beat the {RivalName.ToLower()}!</color>",
                 "both_saved" => "<color=#4ADE80>Qubit saved!</color>",
-                "decoder_won" => "<color=#FF5C7A>The decoder won this one</color>",
+                "decoder_won" => $"<color=#FF5C7A>The {RivalName.ToLower()} won this one</color>",
                 _ => "<color=#FF5C7A>Logical qubit lost</color>",
             };
 
-            string body = "<b>You:</b> " + Explain(res.player) + "\n\n<b>MWPM decoder:</b> " + Explain(res.decoder);
+            string body = "<b>You:</b> " + Explain(res.player) + $"\n\n<b>{RivalName}:</b> " + Explain(res.decoder);
+
+            if (res.y_total > 0)
+            {
+                string errs = res.y_total == 1 ? "1 Y error" : $"{res.y_total} Y errors";
+                if (res.y_caught == res.y_total)
+                    body += $"\n\n<color=#4ADE80>Y Hunter!</color> You spotted {errs} (bit-flip AND phase-flip on one qubit): <b>+{yBonus}</b>.";
+                else if (res.y_caught > 0)
+                    body += $"\n\n<color=#4ADE80>Y Hunter:</color> you caught {res.y_caught} of {errs}: <b>+{yBonus}</b>.";
+                else
+                    body += $"\n\n<color=#4ADE80>Missed Y:</color> this round had {errs}. A qubit lighting amber and blue together is a Y. " +
+                            "Click it 3 times to mark Y (+25 each).";
+                body += $" The {RivalName.ToLower()} fixed {res.y_caught_by_decoder} of them as Y.";
+            }
 
             bool decoderDiffers = res.decoder.success &&
                                   (!SameSet(res.decoder.x_flips, res.true_error.x) || !SameSet(res.decoder.z_flips, res.true_error.z));
@@ -353,7 +382,7 @@ namespace SyndromeDefender.Game
             string stats =
                 $"<color=#FF3B5C>○ red ring</color> = where the real error was\n" +
                 $"<color=#22D3EE>● cyan badge</color> = decoder's correction\n\n" +
-                $"+{gained} points   ·   You {playerSaves}  vs  Decoder {decoderSaves}";
+                $"+{gained} points   ·   You {playerSaves}  vs  {RivalName} {decoderSaves}";
 
             SetSide(title, body, stats);
             UpdateHud();
@@ -390,12 +419,13 @@ namespace SyndromeDefender.Game
             levelFinished = true;
             roundActive = false;
             board.InputEnabled = false;
-            string verdict = playerSaves > decoderSaves ? "<color=#4ADE80>You out-decoded the machine!</color>"
-                : playerSaves == decoderSaves ? "<color=#FFC857>A tie with the decoder.</color>"
-                : "<color=#FF5C7A>The decoder wins this level.</color>";
+            string verdict = playerSaves > decoderSaves ? $"<color=#4ADE80>You out-decoded the {RivalName.ToLower()}!</color>"
+                : playerSaves == decoderSaves ? $"<color=#FFC857>A tie with the {RivalName.ToLower()}.</color>"
+                : $"<color=#FF5C7A>The {RivalName.ToLower()} wins this level.</color>";
             SetSide($"Level {level.id} complete", verdict + "\n\n" + level.lesson,
-                $"Score {score}\nYou saved {playerSaves}/{RoundsPerLevel} · Decoder saved {decoderSaves}/{RoundsPerLevel}\n" +
-                $"Rounds where you beat the decoder: {beatDecoder}");
+                $"Score {score}\nYou saved {playerSaves}/{RoundsPerLevel} · {RivalName} saved {decoderSaves}/{RoundsPerLevel}\n" +
+                $"Rounds where you beat it: {beatDecoder}" +
+                (ySeenTotal > 0 ? $"\nY errors caught: {yCaughtTotal}/{ySeenTotal}" : ""));
             nextBtn.gameObject.SetActive(true);
             UIFactory.SetButtonText(nextBtn, "Back to levels");
         }
@@ -404,7 +434,7 @@ namespace SyndromeDefender.Game
         {
             if (level == null) return;
             roundText.text = $"Round {Mathf.Min(roundNo, RoundsPerLevel)} / {RoundsPerLevel}";
-            scoreText.text = $"Score {score}\n<size=22><color=#9AA4B8>You {playerSaves} · Decoder {decoderSaves}</color></size>";
+            scoreText.text = $"Score {score}\n<size=22><color=#9AA4B8>You {playerSaves} · {RivalName} {decoderSaves}</color></size>";
         }
 
         void SetSide(string title, string body, string stats)
@@ -439,19 +469,31 @@ namespace SyndromeDefender.Game
         // ===================================================================
         // Threshold Lab
         // ===================================================================
-        void ShowThreshold()
+        bool mixedLab;
+
+        void ShowThreshold() => ShowThreshold(mixedLab);
+
+        /// mixed = false: bit-flip noise, d = 3/5/7, basic decoder -> shows the threshold.
+        /// mixed = true: X/Y/Z noise, basic vs smart decoder -> shows what the Y clue is worth.
+        /// Must match LAB_PRESETS in backend/server.py so results come from the cache instantly.
+        void ShowThreshold(bool mixed)
         {
+            mixedLab = mixed;
             menu.gameObject.SetActive(false);
             threshold.gameObject.SetActive(true);
             foreach (Transform c in chartArea) Destroy(c.gameObject);
             chartInfo.text = "Simulating thousands of rounds for each code size…";
+            labSubtitle.text = mixed
+                ? "Mixed X/Y/Z noise: does linking amber and blue alarms beat the basic decoder?"
+                : "Does a bigger surface code always protect better? Let's measure it.";
 
             var req = new ThresholdRequest
             {
                 distances = new[] { 3, 5, 7 },
                 physical_error_rates = new[] { 0.02f, 0.04f, 0.06f, 0.08f, 0.10f, 0.12f, 0.14f, 0.16f },
-                mode = "bitflip",
-                shots = 20000,
+                mode = mixed ? "depolarizing" : "bitflip",
+                shots = mixed ? 3000 : 20000,
+                decoders = mixed ? new[] { "basic", "smart" } : new[] { "basic" },
             };
             StartCoroutine(api.Post<ThresholdResponse>("/threshold", JsonUtility.ToJson(req), DrawChart,
                 err => chartInfo.text = "<color=#FF5C7A>Backend error:</color> " + err));
@@ -486,18 +528,24 @@ namespace SyndromeDefender.Game
             UIFactory.Line(chartArea, P(0, 0), P(pMax, pMax), 2, new Color(1, 1, 1, 0.25f));
             UIFactory.PlacedLabel(chartArea, P(0.155f, 0.168f), "no code", 18, Palette.TextDim);
 
-            Color[] colors = { Palette.ZCheckOn, Palette.XCheckOn, Palette.Good };
-            for (int i = 0; i < r.curves.Length; i++)
+            bool mixed = r.mode == "depolarizing";
+            Color ColorFor(int d) => d <= 3 ? Palette.ZCheckOn : d == 5 ? Palette.XCheckOn : Palette.Good;
+            foreach (var curve in r.curves)
             {
-                var curve = r.curves[i];
-                var col = colors[i % colors.Length];
+                bool smart = curve.decoder == "smart";
+                var col = ColorFor(curve.distance);
+                if (mixed && !smart) col.a = 0.5f;  // basic decoder = faint line
+                float width = mixed && !smart ? 3 : 5;
                 for (int k = 0; k + 1 < r.physical_error_rate.Length; k++)
                     UIFactory.Line(chartArea, P(r.physical_error_rate[k], curve.logical_error_rate[k]),
-                        P(r.physical_error_rate[k + 1], curve.logical_error_rate[k + 1]), 5, col);
+                        P(r.physical_error_rate[k + 1], curve.logical_error_rate[k + 1]), width, col);
+                if (mixed) continue;  // mixed chart: colour key in the info panel instead (curves meet at the right edge)
                 int last = r.physical_error_rate.Length - 1;
                 UIFactory.PlacedLabel(chartArea, P(r.physical_error_rate[last], curve.logical_error_rate[last]) + new Vector2(14, 0),
                     $"d = {curve.distance}", 24, col, TextAnchor.MiddleLeft, 120);
             }
+
+            if (mixed) { DescribeDecoderComparison(r); return; }
 
             // estimate where smallest and largest code cross
             string crossing = "";
@@ -528,6 +576,42 @@ namespace SyndromeDefender.Game
                 $"<size=20><color=#9AA4B8>{r.shots} simulated rounds per point · bit-flip noise · MWPM decoder (PyMatching)</color></size>";
         }
 
+        void DescribeDecoderComparison(ThresholdResponse r)
+        {
+            int dMax = r.curves.Max(c => c.distance);
+            var basic = r.curves.First(c => c.distance == dMax && c.decoder != "smart").logical_error_rate;
+            var smart = r.curves.First(c => c.distance == dMax && c.decoder == "smart").logical_error_rate;
+            int k = 0;
+            for (int i = 0; i < r.physical_error_rate.Length; i++)
+                if (Mathf.Abs(r.physical_error_rate[i] - 0.10f) < Mathf.Abs(r.physical_error_rate[k] - 0.10f)) k = i;
+            float b = basic[k], s = smart[k];
+            float gain = b > 0 ? 1f - s / b : 0f;
+            chartInfo.text =
+                "<color=#FFB23F>■ d = 3</color>   <color=#4F9DFF>■ d = 5</color>   <color=#4ADE80>■ d = 7</color>\n" +
+                "<b>Thick lines</b> = smart (Y-aware) decoder.\n<b>Faint lines</b> = basic decoder, on the same random errors.\n\n" +
+                $"At p = {r.physical_error_rate[k]:P0} on the {dMax}×{dMax} code the basic decoder loses the data in " +
+                $"<color=#FF5C7A>{b:P1}</color> of rounds, the smart one in <color=#4ADE80>{s:P1}</color>: " +
+                $"<b>{gain:P0} fewer failures</b>.\n\n" +
+                "The smart decoder links amber and blue alarms: when one qubit explains both, it's probably a Y error. " +
+                "The bigger the board, the more ambiguous patterns that clue resolves.\n\n" +
+                "This is the weakness you can exploit in <b>Full Storm</b> against the basic decoder.\n\n" +
+                $"<size=20><color=#9AA4B8>{r.shots} simulated rounds per point · X/Y/Z noise · PyMatching</color></size>";
+        }
+
+        void ToggleRival()
+        {
+            opponent = opponent == "smart" ? "basic" : "smart";
+            RefreshRivalButton();
+        }
+
+        void RefreshRivalButton()
+        {
+            if (rivalBtn == null) return;
+            UIFactory.SetButtonText(rivalBtn, opponent == "smart"
+                ? "Rival: Smart decoder (Y-aware)"
+                : "Rival: Basic decoder");
+        }
+
         // ===================================================================
         // UI construction
         // ===================================================================
@@ -556,7 +640,9 @@ namespace SyndromeDefender.Game
                 "Syndromes come from a real <b>Qiskit</b> stabilizer circuit on the Aer simulator.",
                 24, Palette.Text);
             UIFactory.Flexible(about, -1, 1);
-            UIFactory.Button(right, "Threshold Lab", ShowThreshold, Palette.ButtonPrimary, 28, 70);
+            rivalBtn = UIFactory.Button(right, "", ToggleRival, Palette.Button, 26, 64);
+            RefreshRivalButton();
+            UIFactory.Button(right, "Threshold Lab", () => ShowThreshold(false), Palette.ButtonPrimary, 28, 70);
             retryBtn = UIFactory.Button(right, "Retry connection", LoadLevels, Palette.Button, 24, 56);
 
             menuStatus = UIFactory.LabelIn(menu, new Vector2(0.06f, 0.01f), new Vector2(0.94f, 0.11f), "", 22,
@@ -595,8 +681,8 @@ namespace SyndromeDefender.Game
             threshold = UIFactory.Panel(canvasRoot, "Threshold", Vector2.zero, Vector2.one, Palette.Background);
             UIFactory.LabelIn(threshold, new Vector2(0.05f, 0.86f), new Vector2(0.95f, 0.97f), "THRESHOLD LAB", 60, Palette.Text,
                 TextAnchor.MiddleLeft, FontStyle.Bold);
-            UIFactory.LabelIn(threshold, new Vector2(0.05f, 0.80f), new Vector2(0.95f, 0.87f),
-                "Does a bigger surface code always protect better? Let's measure it.", 28, Palette.TextDim);
+            labSubtitle = UIFactory.LabelIn(threshold, new Vector2(0.05f, 0.80f), new Vector2(0.95f, 0.87f),
+                "", 28, Palette.TextDim);
             var chartBox = UIFactory.Panel(threshold, "ChartBox", new Vector2(0.04f, 0.06f), new Vector2(0.62f, 0.78f), Palette.Panel);
             chartArea = UIFactory.Rect(chartBox, "Chart", Vector2.zero, Vector2.one);
             chartArea.offsetMin = new Vector2(130, 110);
@@ -606,7 +692,8 @@ namespace SyndromeDefender.Game
             var back = UIFactory.Rect(threshold, "Back", new Vector2(0.64f, 0.06f), new Vector2(0.96f, 0.15f));
             UIFactory.HStack(back.gameObject, 12);
             UIFactory.Button(back, "◄ Back", ShowMenu, Palette.Button, 26);
-            UIFactory.Button(back, "Run again", ShowThreshold, Palette.ButtonPrimary, 26);
+            UIFactory.Button(back, "Bit-flip", () => ShowThreshold(false), Palette.ButtonPrimary, 24);
+            UIFactory.Button(back, "Basic vs Smart", () => ShowThreshold(true), Palette.ButtonPrimary, 24);
         }
     }
 }

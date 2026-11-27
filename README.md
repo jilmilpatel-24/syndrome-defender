@@ -6,6 +6,8 @@ A game about **quantum error correction** built for the **Qiskit Fall Fest 2026 
 You protect a logical qubit stored in a **surface code**. Noise flips hidden qubits every round; you only
 see which **stabilizer checks** light up (the *syndrome*). Pick the qubits to correct, then see if the logical
 qubit survived. A real **Minimum-Weight Perfect Matching (MWPM)** decoder plays the same round. Can you beat it?
+Pick a *basic* rival, or a *smart* Y-aware one that links both kinds of alarm, and earn **Y Hunter** bonuses for
+spotting Y errors (a bit-flip and a phase-flip on the same qubit).
 
 The last level shows the **threshold**: bigger codes only help when the physical error rate is low enough.
 
@@ -14,6 +16,8 @@ The last level shows the **threshold**: bigger codes only help when the physical
 | ![Menu](docs/screenshots/1_menu.png) | ![Result](docs/screenshots/4_result.png) |
 | **Distance-5 board** | **Threshold Lab** |
 | ![Distance 5](docs/screenshots/5_distance5.png) | ![Threshold](docs/screenshots/6_threshold.png) |
+| **Basic vs Smart decoder** | |
+| ![Basic vs smart](docs/screenshots/7_basic_vs_smart.png) | |
 
 ## How it works
 

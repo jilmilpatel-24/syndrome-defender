@@ -6,7 +6,7 @@ The quantum part of Syndrome Defender. Unity talks to it over HTTP.
 |---|---|
 | `syndrome_defender/surface_code.py` | Rotated surface code: qubit grid, X/Z checks, logical operators |
 | `syndrome_defender/noise.py` | Samples errors; **Qiskit + Aer** circuit measures the syndrome |
-| `syndrome_defender/decoder.py` | **PyMatching** MWPM decoder (the player's rival) |
+| `syndrome_defender/decoder.py` | **PyMatching** MWPM decoders: *basic* and *smart* (Y-aware), the player's rivals |
 | `syndrome_defender/game.py` | Levels, rounds, judging player vs. decoder, threshold statistics |
 | `syndrome_defender/server.py` | FastAPI endpoints |
 | `tests/` | `pytest` checks of the physics and the API |
@@ -29,8 +29,8 @@ Interactive docs: http://localhost:8000/docs
 | GET | `/levels` | | list of levels (name, distance, noise, lesson text) |
 | GET | `/layout/{d}` | | data qubits `{id,x,y}`, checks `{id,kind,x,y,qubits}` |
 | POST | `/round` | `{"level": 1}` or `{"distance":3,"p":0.05,"mode":"bitflip"}` | `round_id`, `lit_checks`, `layout` |
-| POST | `/round/{id}/submit` | `{"x_flips":[4], "z_flips":[]}` | player result, decoder result, `verdict`, the true error |
-| POST | `/threshold` | `{"distances":[3,5,7], "shots":5000}` | logical error rate vs. physical error rate |
+| POST | `/round/{id}/submit` | `{"x_flips":[4], "z_flips":[], "opponent":"smart"}` | player result, decoder result, `verdict`, the true error, Y Hunter counts (`y_total`, `y_caught`) |
+| POST | `/threshold` | `{"distances":[3,5,7], "shots":5000, "mode":"depolarizing", "decoders":["basic","smart"]}` | logical error rate vs. physical error rate, per decoder (cached; the Unity presets are pre-computed at startup) |
 
 **Modes:** `bitflip` (X errors, seen by Z-checks), `phaseflip` (Z errors, seen by X-checks),
 `depolarizing` (X, Y or Z).
@@ -58,3 +58,18 @@ Measured with `POST /threshold`, 20,000 shots:
 | d=3 | 0.007 | 0.024 | 0.052 | 0.082 | 0.122 | 0.155 | 0.195 | 0.234 |
 | d=5 | 0.002 | 0.014 | 0.038 | 0.075 | 0.121 | 0.175 | 0.230 | 0.280 |
 | d=7 | 0.001 | 0.007 | 0.031 | 0.074 | 0.130 | 0.192 | 0.260 | 0.321 |
+
+## Smart (Y-aware) decoder
+The basic decoder solves the amber (Z-check) and blue (X-check) puzzles separately, so it never notices that
+one **Y** error explains an alarm of each colour. The smart decoder solves both, then re-solves each puzzle with
+the qubits flagged by the other one made cheap (a Y is likely there). This is a simple form of *correlated decoding*.
+
+Depolarizing noise, 3,000 rounds per point, same errors for both decoders:
+
+| d | p = 0.08 basic | smart | p = 0.10 basic | smart |
+|---|---|---|---|---|
+| 3 | 0.082 | 0.077 | 0.120 | 0.115 |
+| 5 | 0.058 | 0.049 | 0.098 | 0.080 |
+| 7 | 0.038 | 0.029 | 0.078 | 0.059 |
+
+The gain grows with code size (25% fewer failures at d = 7, p = 10%).
