@@ -28,6 +28,7 @@ QUBIT_RING = "#C3CCD9"
 MARK = {"X": "#F87171", "Z": "#A78BFA", "Y": "#34D399"}
 TRUE_ERROR = "#FB7185"
 DECODER = "#38BDF8"
+LIAR = "#E879F9"   # a check whose reading was wrong (Level 7, faulty sensors)
 DIM = "#5B6779"
 FONT = "'JetBrains Mono', Consolas, monospace"
 
@@ -100,6 +101,7 @@ def render(
     reveal_truth: list[str] | None = None,
     reveal_decoder: dict[int, str] | None = None,
     hints: dict[int, str] | None = None,
+    liars: dict[int, str] | None = None,
 ) -> str:
     """SVG content for the board.
 
@@ -108,6 +110,8 @@ def render(
     reveal_truth:   after Submit, label per qubit ("I", "X", "Z", "Y") of the REAL error
     reveal_decoder: after Submit, qubit -> letter the decoder applied
     hints:          qubit -> ring colour, for the Hint button ("look here")
+    liars:          after Submit with faulty sensors, check id -> "fake" (lit, but no error there) or
+                    "missed" (an error was there, but the check read dark)
     """
     w, h = size(code)
     parts = [f'<rect x="0" y="0" width="{w}" height="{h}" fill="transparent"/>']
@@ -128,6 +132,17 @@ def render(
         if on:
             dots.append(f'<ellipse cx="{dx:.1f}" cy="{dy:.1f}" rx="7" ry="7" fill="{dot}" class="defect"/>')
     parts.extend(dots)
+
+    for chk in code.checks:
+        kind = (liars or {}).get(chk.id)
+        if not kind:
+            continue
+        shape, (dx, dy) = _check_shape(code, chk, f'fill="none" stroke="{LIAR}" stroke-width="3.5" '
+                                                  f'stroke-dasharray="8 6" class="liar"')
+        parts.append(shape)
+        ty = dy + (22 if kind == "missed" else 5)  # a missed check still shows its real dot; keep clear of it
+        parts.append(f'<text x="{dx:.1f}" y="{ty:.1f}" text-anchor="middle" font-size="13" font-weight="700" '
+                     f'fill="{LIAR}" font-family="{FONT}" letter-spacing="1">{kind.upper()}</text>')
 
     r = 0.12 * S
     for q, (cx, cy) in enumerate(code.data_xy):

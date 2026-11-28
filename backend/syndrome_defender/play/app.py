@@ -325,6 +325,7 @@ class GameView:
         self.letters: list[bool] = []          # per finished round: letter protected?
         self.auto_token = 0                    # cancels a pending auto-advance
         self.time_left: float | None = None
+        self.cleared_seen = False
 
         ui.add_head_html(FONTS)
         ui.add_css(PAGE_CSS)
@@ -546,7 +547,7 @@ class GameView:
                         self.word_html = ui.html("", sanitize=False)
                     self.board_box = ui.column().classes("sd-board w-full items-center justify-center grow")
                     self.live = ui.html("", sanitize=False).classes("sd-mono text-[12px] w-full text-center")
-                    ui.html(self.legend_html(), sanitize=False).classes("w-full")
+                    self.legend = ui.html(self.legend_html(), sanitize=False).classes("w-full")
                 # side column
                 with ui.column().classes("w-full lg:w-[370px] lg:shrink-0 gap-3"):
                     with ui.element("div").classes("sd-status w-full") as self.status_box:
@@ -575,7 +576,7 @@ class GameView:
         self.img_distance = 0
 
     @staticmethod
-    def legend_html() -> str:
+    def legend_html(liars: bool = False) -> str:
         return ('<div class="sd-legend" style="justify-content:center">'
                 f'<span><i class="sd-sw" style="background:{board.Z_LIT[0]};border:1px solid {board.Z_ON}"></i>'
                 'Z-check (sees X)</span>'
@@ -584,7 +585,9 @@ class GameView:
                 f'<span><i class="sd-dot" style="background:{board.MARK["X"]}"></i>your mark</span>'
                 f'<span><i class="sd-dot" style="border:2px dashed {board.TRUE_ERROR}"></i>real error</span>'
                 f'<span><i class="sd-dot" style="background:{board.DECODER}"></i>decoder fix</span>'
-                '</div>')
+                + (f'<span><i class="sd-sw" style="border:2px dashed {board.LIAR}"></i>sensor lied</span>'
+                   if liars else "")
+                + '</div>')
 
     def set_side(self, title: str, body: str, tone: str = "neutral") -> None:
         color = {"good": GOOD, "bad": BAD, "warn": WARN}.get(tone, "#E6EDF6")
@@ -692,7 +695,8 @@ class GameView:
         self.draw_round_nav()
 
     def render_snapshot(self, snap: dict, review: bool = False) -> None:
-        self.img.content = board.render(snap["code"], snap["lit"], snap["marks"], snap["truth"], snap["dec"])
+        self.img.content = board.render(snap["code"], snap["lit"], snap["marks"], snap["truth"], snap["dec"],
+                                        liars=snap.get("liars"))
         tag = (f'<span class="sd-pill" style="margin-left:10px;color:#38BDF8;border-color:#38BDF8">reviewing</span>'
                if review else "")
         self.board_title.content = (f'<span class="sd-display" style="font-size:16px;font-weight:600">'
@@ -733,6 +737,7 @@ class GameView:
         self._word_paid = False
         self.history, self.viewing = [], None
         self.timed_level, self.letters = self.timed, []
+        self.legend.content = self.legend_html(bool(lv["measurement_error"]))
         self.word_box.set_visibility(self.timed_level)
         self.return_btn.set_visibility(False)
         self.clear_btn.set_visibility(True)
@@ -798,9 +803,9 @@ class GameView:
                 lit.add(chk.id)
         return lit
 
-    def draw_board(self, truth=None, decoder=None, lit=None) -> None:
+    def draw_board(self, truth=None, decoder=None, lit=None, liars=None) -> None:
         lit = self.shown_lit() if lit is None else lit
-        svg = board.render(self.code, lit, self.marks, truth, decoder,
+        svg = board.render(self.code, lit, self.marks, truth, decoder, liars=liars,
                            hints=self.hint_rings if self.round_active else None)
         if self.img is None or self.img_distance != self.code.distance:
             self.board_box.clear()
@@ -864,7 +869,11 @@ class GameView:
         y_hint = (f"<br><br>{c(GOOD, '<b>Y Hunter:</b>')} a qubit between an amber AND a blue alarm is probably a "
                   "<b>Y</b>. Mark it Y for <b>+25</b>. The basic decoder can't connect the two colours."
                   if mode == "depolarizing" else "")
-        sensors = (f"<br><br>{c(WARN, 'Careful: some sensors lie. A lit check may be a false alarm.')}"
+        only = {"bitflip": ("X", "blue"), "phaseflip": ("Z", "amber")}.get(mode)
+        sensors = (f"<br><br>{c(WARN, '<b>Careful: some sensors lie.</b>')} A lit check may be a false alarm, and a "
+                   "dark one may hide an error."
+                   + (f" Clue: this level has only {only[0]} errors, so a lit <b>{only[1]}</b> check is always a lie."
+                      if only else "")
                    if self.level["measurement_error"] else "")
         close = (f"<br><br>{c(AMBER, '<b>Close call:</b>')} two different stories explain these alarms, and they "
                  "flip the data opposite ways. One needs <b>one more flip</b> than the other. Find both, count, and "
@@ -882,6 +891,8 @@ class GameView:
         if not self.round_active or self.busy:
             return
         self.round_secs = self.elapsed()
+        kinds = game.fixable_kinds(self.level["mode"])  # did the marks explain every alarm that could be real?
+        self.cleared_seen = not any(self.code.checks[i].kind in kinds for i in self.shown_lit())
         self.time_left = max(0.0, self.level["time_limit"] - self.round_secs) if self.timed_level else None
         self.busy, self.round_active = True, False
         self.submit_btn.disable()
@@ -897,10 +908,18 @@ class GameView:
         dec = res["decoder"]
         dx, dz = set(dec["x_flips"]), set(dec["z_flips"])
         dec_letters = {q: ("Y" if q in dx and q in dz else "X" if q in dx else "Z") for q in dx | dz}
-        self.draw_board(truth=res["true_error"]["labels"], decoder=dec_letters, lit=set(res["true_syndrome"]))
+        true_lit = set(res["true_syndrome"])
+        liars = ({i: "fake" for i in self.observed - true_lit} | {i: "missed" for i in true_lit - self.observed}
+                 if self.level["measurement_error"] else {})
+        self.draw_board(truth=res["true_error"]["labels"], decoder=dec_letters, lit=true_lit, liars=liars)
         self.live.content = '<span class="sd-dim">revealed: real errors and the decoder\'s fix</span>'
 
         saved = res["player"]["success"]
+        # Fooled by a sensor: your marks explained everything you could see, and nothing you could see would
+        # have done better (you matched the decoder's story, or the decoder was fooled too). Not your mistake.
+        sensor_unlucky = (not saved and bool(liars) and self.cleared_seen
+                          and (res["good_call"] or not dec["success"]))
+        right_call = res["good_call"] or sensor_unlucky
         beat = res["verdict"] == "player_beat_decoder"
         if saved:
             self.player_saves += 1
@@ -915,13 +934,13 @@ class GameView:
         self.good_calls += res["good_call"]
         if self.timed_level:
             pts = game.round_points(saved, beat, res["y_caught"], None, self.streak if saved else 0,
-                                    self.hints_used, res["good_call"], time_left=self.time_left,
+                                    self.hints_used, right_call, time_left=self.time_left,
                                     timed_out=self.timed_out)
             self.letters.append(saved)
             self.draw_word()
         else:
             pts = game.round_points(saved, beat, res["y_caught"], self.round_secs, self.streak if saved else 0,
-                                    self.hints_used, res["good_call"])
+                                    self.hints_used, right_call)
         gained = pts["total"]
         y_bonus = 25 * res["y_caught"]
         self.y_caught_total += res["y_caught"]
@@ -945,10 +964,17 @@ class GameView:
         }.get(res["verdict"], ("Logical qubit lost", "bad"))
         if not saved and res["good_call"]:
             title, tone = "Right call, unlucky noise", "warn"
+        if sensor_unlucky:
+            title, tone = "Fooled by a lying sensor", "warn"
         if self.timed_out and not saved:
             title, tone = "Time's up!", "bad"
 
-        body = f"<b>You:</b> {self.explain(res['player'])}<br><br><b>{self.rival}:</b> {self.explain(dec)}"
+        fooled = (f"{c(BAD, 'fooled')}: every alarm it saw was explained, but a lying sensor hid the truth, so a "
+                  "real error is still there.")
+        you = (fooled.replace("it saw", "you saw") if liars and self.cleared_seen
+               and res["player"]["outcome"] == "checks_still_lit" else self.explain(res["player"]))
+        them = fooled if liars and dec["outcome"] == "checks_still_lit" else self.explain(dec)
+        body = f"<b>You:</b> {you}<br><br><b>{self.rival}:</b> {them}"
         if self.timed_level:
             letter = self.level["word"][self.round_no - 1]
             body = ((f"{c(GOOD, f'<b>Letter {letter} protected.</b>')}" if saved else
@@ -971,8 +997,20 @@ class GameView:
             body += (f"<br><br>{c(CYAN, '<b>Notice:</b>')} the decoder's fix isn't the same as the real error, but it "
                      "still works. The difference is a stabilizer (a check pattern), and that doesn't change the "
                      "stored data.")
-        if self.level["measurement_error"] and self.observed != set(res["true_syndrome"]):
-            body += f"<br><br>{c(WARN, '<b>Some sensors lied this round:</b>')} the lit checks you saw weren't the true syndrome."
+        if liars:
+            n_fake = sum(v == "fake" for v in liars.values())
+            n_miss = len(liars) - n_fake
+            what = " and ".join(x for x in (
+                f"{n_fake} fake alarm{'' if n_fake == 1 else 's'} (lit, but no error there)" if n_fake else "",
+                f"{n_miss} missed alarm{'' if n_miss == 1 else 's'} (an error was there, but it read dark)"
+                if n_miss else "") if x)
+            head = f"{len(liars)} sensor{'' if len(liars) == 1 else 's'} lied this round"
+            body += (f"<br><br>{c(board.LIAR, f'<b>{head}</b>')}"
+                     f" (dashed purple outline): {what}. The board now shows the <b>real</b> alarms."
+                     + (" You couldn't have seen this from one reading: +25 for the right call. Real quantum computers "
+                        "measure many times so a liar shows up as a one-off flicker." if sensor_unlucky else ""))
+        elif self.level["measurement_error"]:
+            body += f"<br><br>{c(GOOD, '<b>All sensors told the truth this round.</b>')}"
         st = res.get("stories")
         if st:
             short, long_ = st
@@ -983,7 +1021,7 @@ class GameView:
             body += (f"<br><br>{c(AMBER, '<b>The two stories:</b>')} {short['flips']} flip"
                      f"{'' if short['flips'] == 1 else 's'} vs {long_['flips']} flips. This time the truth was "
                      f"<b>{truth}</b>. {chose} The shorter story is right about 80% of the time at this noise level.")
-        elif not saved and res["good_call"]:
+        elif not saved and res["good_call"] and not sensor_unlucky:
             body += (f"<br><br>{c(WARN, '<b>Not your fault:</b>')} your fix was the most likely story (the same "
                      "one the decoder chose). The noise happened to take a less likely path. +25 for the right call.")
         body += "<br><br>" + self.points_html(pts)
@@ -991,7 +1029,7 @@ class GameView:
         self.set_side(title, body, tone)
         self.history.append({"n": self.round_no, "code": self.code, "lit": set(res["true_syndrome"]),
                              "marks": dict(self.marks), "truth": res["true_error"]["labels"], "dec": dec_letters,
-                             "title": title, "body": body, "tone": tone, "gained": gained})
+                             "title": title, "body": body, "tone": tone, "gained": gained, "liars": liars})
         self.update_hud()
         self.next_btn.text = "Finish level →" if self.round_no >= ROUNDS_PER_LEVEL else "Next round →"
         self.set_buttons(False)
@@ -1157,11 +1195,19 @@ class GameView:
         n = self.hints_used
         if n == 1:
             k = h["fewest_fixes"]
-            if h["lit"] == 0:
+            kinds = game.fixable_kinds(self.level["mode"])
+            fake = sum(self.code.checks[i].kind not in kinds for i in self.observed)
+            other = "blue" if "Z" in kinds else "amber"
+            if h["lit"] == 0 and fake:
+                line = (f"The only lit checks are {other}, and this level's noise can't light {other} checks: "
+                        "they're lying sensors. The best move is no correction at all.")
+            elif h["lit"] == 0:
                 line = "No checks are lit. Whatever happened is invisible, so the best move is no correction at all."
             else:
                 line = (f"The fewest-errors story needs <b>{k}</b> correction{'' if k == 1 else 's'} "
                         f"for the {h['lit']} lit check{'' if h['lit'] == 1 else 's'}.")
+            if fake and h["lit"]:
+                line += f" (Ignore the lit {other} check{'' if fake == 1 else 's'}: it can only be a lying sensor.)"
             st = self.rnd.params.get("stories")
             if st:
                 line += f" The two stories need <b>{st[0]['flips']}</b> and <b>{st[1]['flips']}</b> flips."

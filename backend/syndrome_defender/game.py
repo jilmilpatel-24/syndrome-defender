@@ -207,6 +207,22 @@ def _judge(code: SurfaceCode, err: noise.PauliError, x_corr: np.ndarray, z_corr:
     }
 
 
+def fixable_kinds(mode: str) -> set[str]:
+    """Which checks the level's noise can light. With X-only noise only Z-checks (amber) can see an error, so a lit
+    X-check (blue) can only be a lying sensor, and nobody should 'fix' it with a Z."""
+    return {"bitflip": {"Z"}, "phaseflip": {"X"}}.get(mode, {"X", "Z"})
+
+
+def _respect_noise(mode: str, dx: np.ndarray, dz: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Drop corrections of a kind the noise can't produce (only matters when a sensor lies)."""
+    kinds = fixable_kinds(mode)
+    if "Z" not in kinds:   # Z-checks (amber) see X errors: no amber, no X fixes
+        dx = np.zeros_like(dx)
+    if "X" not in kinds:   # X-checks (blue) see Z errors
+        dz = np.zeros_like(dz)
+    return dx, dz
+
+
 def submit(round_id: str, x_flips: list[int], z_flips: list[int], opponent: str = "basic") -> dict:
     if opponent not in decoder.DECODERS:
         raise ValueError(f"opponent must be one of {decoder.DECODERS}")
@@ -219,6 +235,7 @@ def submit(round_id: str, x_flips: list[int], z_flips: list[int], opponent: str 
         dx, dz = decoder.decode_smart(code, rnd.observed_syndrome, rnd.params["p"], rnd.params["mode"])
     else:
         dx, dz = decoder.decode(code, rnd.observed_syndrome)
+    dx, dz = _respect_noise(rnd.params["mode"], dx, dz)
     dec = _judge(code, rnd.error, dx, dz)
     rnd.submitted = True
 
@@ -267,9 +284,10 @@ def hint(round_id: str) -> dict:
     rnd = get_round(round_id)
     code = rnd.code
     syn = rnd.observed_syndrome
-    dx, dz = decoder.decode(code, syn)
+    dx, dz = _respect_noise(rnd.params["mode"], *decoder.decode(code, syn))
     fix = sorted(set(np.flatnonzero(dx)) | set(np.flatnonzero(dz)))
-    lit = {i for i, v in enumerate(syn) if v}
+    kinds = fixable_kinds(rnd.params["mode"])
+    lit = {i for i, v in enumerate(syn) if v and code.checks[i].kind in kinds}
     near = sorted({q for chk in code.checks if chk.id in lit for q in chk.qubits})
     first = None
     if fix:

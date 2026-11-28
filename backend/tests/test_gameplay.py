@@ -100,3 +100,22 @@ def test_running_out_of_time_costs_points():
     assert p["total"] == -game.TIMEOUT_PENALTY
     # a save that happens to land on the buzzer is still a save, no penalty
     assert game.round_points(True, False, time_left=0.0, timed_out=True)["total"] == 100
+
+
+# ---------------------------------------------------------------- Lying sensors (Level 7)
+def test_decoder_and_hints_ignore_alarms_the_noise_cannot_make():
+    lv = game.level(7)
+    found = 0
+    for seed in range(300):
+        rnd = game.new_round(lv["distance"], lv["p"], lv["mode"], lv["measurement_error"], seed=seed,
+                             backend="numpy")
+        code = rnd.code
+        blue_lie = any(rnd.observed_syndrome[i] for i in code.x_check_ids)  # X-only noise can't light blue
+        if not blue_lie:
+            continue
+        found += 1
+        h = game.hint(rnd.id)
+        assert h["one_fix"] is None or h["one_fix"]["letter"] == "X"
+        res = game.submit(rnd.id, [], [])
+        assert res["decoder"]["z_flips"] == []  # never 'fixes' a fake blue alarm with a Z
+    assert found > 0

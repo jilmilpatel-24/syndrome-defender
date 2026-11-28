@@ -59,6 +59,10 @@ Run the tests with `pytest` (inside `backend/`).
 - **Level 8, Close Call:** every round has exactly two stories that explain the alarms, one flip apart, and
   only one saves the qubit. Count carefully: the shorter story is right about 80% of the time.
 - **Your record vs the decoder** on the menu: rounds, saves, who beat whom, right calls, best streak.
+- **Level 7, Lying Sensors, explains itself:** after Submit, every check that read wrong gets a dashed purple
+  outline marked FAKE (lit, but no error there) or MISSED (an error was there, but it read dark). If your marks
+  explained everything you could see and a sensor still fooled you, it counts as "Right call, unlucky noise".
+  Clue: the level has only X errors, so a lit blue check is always a lie; the decoder and hints now ignore it too.
 - **Timed mode** (menu → *Mode*): every level hides a 5-letter word (QUBIT, NOISE, PHASE, PAULI, CODES, ERROR,
   CHECK, GUESS), one letter per round, with a big 4 → 3 → 2 → 1 countdown: **4–5 s** on easy levels, **7 s** on
   hard ones (Y errors, 5×5 boards, Close Call). Save the qubit in time and the letter appears; lose it or run out
@@ -132,7 +136,7 @@ player discovers the Z-order rule for themselves.
 | `backend/syndrome_defender/circuit_noise.py`, `adversary.py` | Adversary mode: circuit-level memory experiment, fault propagation (numpy, Qiskit `Pauli.evolve`, Aer replay), MWPM / Union-Find / correlated decoders, AI attacker, leaderboard |
 | `backend/syndrome_defender/rl_noise.py` | RL Noise: a REINFORCE agent that learns attacks by playing against a decoder |
 | `backend/syndrome_defender/arms_race.py` | Arms race: an AI Architect re-wires CNOT orders per check while RL Noise re-learns attacks |
-| `backend/tests/` | 93 automated tests |
+| `backend/tests/` | 98 automated tests |
 | `SyndromeDefender/` | Older Unity 6 version of the game (optional, talks to the FastAPI server) |
 | `docs/` | Notes, screenshots, presentation material |
 
