@@ -98,3 +98,37 @@ def test_leaderboard_roundtrip(tmp_path, monkeypatch):
     top = adv.top_attacks(3, "N", "mwpm")
     assert [e["name"] for e in top] == ["ada", "bob"]
     assert adv.fewest_faults_table()[(3, "N", "mwpm")] == 1
+
+
+# --------------------------------------------------------------------------
+# RL Noise (REINFORCE attacker)
+# --------------------------------------------------------------------------
+from syndrome_defender import rl_noise as rl  # noqa: E402
+
+
+def test_rl_learns_the_hook_on_d3_n_order():
+    agent = rl.NoiseAgent(3, "N", "mwpm", seed=0)
+    log = agent.train(2000)
+    assert log.win_rate[0] < 0.2 and log.win_rate[-1] > 0.8  # random noise -> reliable attacker
+    a = agent.greedy_attack()
+    assert a is not None and a["n_faults"] == 1 and a["faults"][0][0][0] == "cnot"
+    assert adv.judge(3, "N", "mwpm", a["faults"])["noise_wins"]
+
+
+def test_rl_breaks_d5_n_order_with_two_faults():
+    r = rl.train_rl_noise(5, "N", "mwpm", episodes=4000)
+    a = r["attack"]
+    assert a is not None and a["n_faults"] == 2 and a["cost"] <= adv.budget(5)
+    assert adv.judge(5, "N", "mwpm", a["faults"])["noise_wins"]
+
+
+def test_rl_cannot_break_z_order():
+    r = rl.train_rl_noise(3, "Z", "mwpm", episodes=1000)
+    assert r["attack"] is None and max(r["win_rate"]) == 0
+
+
+def test_rl_training_continues_a_log():
+    agent = rl.NoiseAgent(3, "N", "uf", seed=1)
+    log = agent.train(512)
+    agent.train(512, log=log)
+    assert log.episodes[-1] == 1024

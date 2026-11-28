@@ -13,9 +13,11 @@ from nicegui import run, ui
 
 from .. import adversary as adv
 from .. import circuit_noise as cn
+from .. import rl_noise as rl
 from . import adversary_board, board
 
 ROUNDS = 5
+RL_EPISODES, RL_CHUNK = 6000, 512
 AMBER, GOOD, BAD, CYAN, DIM = "#F5A524", "#34D399", "#F87171", "#38BDF8", "#8B97A8"
 
 TOOLS = {
@@ -133,7 +135,9 @@ class AdversaryView:
                         self.pauli_box, self.pauli_btns = seg([(p, p) for p in cn.PAULIS], self.set_pauli)
                         self.k_box, self.k_btns = seg([(k, f"CNOT {k}") for k in (1, 2, 3)], self.set_k)
                     self.tool_help = ui.label().classes("sd-dim text-[12.5px]")
-                    self.ai_btn = self.host_btn("Ask AI Noise for the cheapest attack", self.ask_ai, "ghost", "small w-full")
+                    with ui.row().classes("w-full gap-2 no-wrap"):
+                        self.ai_btn = self.host_btn("Ask AI Noise", self.ask_ai, "ghost", "small grow")
+                        self.rl_btn = self.host_btn("Train RL Noise", self.train_rl, "ghost", "small grow")
 
                 with ui.column().classes("sd-card p-4 gap-2 w-full"):
                     with ui.row().classes("w-full items-center justify-between"):
@@ -278,6 +282,136 @@ class AdversaryView:
                   "(AI rounds don't go on the leaderboard.)", timeout=6000)
         self.refresh_all()
 
+    # ------------------------------------------------------------------ RL Noise
+    @staticmethod
+    def rl_chart(budget: float) -> dict:
+        mono = "'JetBrains Mono', Consolas, monospace"
+        axis = {"axisLine": {"lineStyle": {"color": "#2C3A4F"}}, "splitLine": {"lineStyle": {"color": "#1A2433"}},
+                "nameTextStyle": {"color": "#C9D3E0", "fontSize": 12}}
+        lab = {"color": DIM, "fontFamily": mono}
+        return {
+            "backgroundColor": "transparent", "animation": False,
+            "grid": {"left": 60, "right": 60, "top": 44, "bottom": 50},
+            "tooltip": {"trigger": "axis", "backgroundColor": "#111823", "borderColor": "#2C3A4F",
+                        "textStyle": {"color": "#E6EDF6"}},
+            "legend": {"top": 0, "textStyle": {"color": "#C9D3E0", "fontFamily": mono}, "icon": "roundRect"},
+            "xAxis": {"type": "value", "min": 0, "max": RL_EPISODES, "name": "attacks played (episodes)",
+                      "nameLocation": "middle", "nameGap": 30, "axisLabel": lab, **axis},
+            "yAxis": [
+                {"type": "value", "min": 0, "max": 1, "name": "attacks that fool the decoder",
+                 "nameLocation": "middle", "nameGap": 44,
+                 "axisLabel": {**lab, ":formatter": "v => Math.round(v * 100) + '%'"}, **axis},
+                {"type": "value", "min": 0, "max": math.ceil(budget + 5), "name": "greedy attack cost (bits)",
+                 "nameLocation": "middle", "nameGap": 40, "axisLabel": lab, **axis, "splitLine": {"show": False}},
+            ],
+            "series": [
+                {"name": "win rate", "type": "line", "showSymbol": False, "smooth": True, "data": [],
+                 "lineStyle": {"color": AMBER, "width": 3}, "itemStyle": {"color": AMBER},
+                 "areaStyle": {"color": "rgba(245,165,36,.10)"}},
+                {"name": "its greedy attack (bits)", "type": "line", "yAxisIndex": 1, "step": "end", "data": [],
+                 "showSymbol": True, "symbolSize": 5,
+                 "lineStyle": {"color": CYAN, "width": 2}, "itemStyle": {"color": CYAN},
+                 "markLine": {"silent": True, "symbol": "none", "data": [{"yAxis": budget}],
+                              "lineStyle": {"color": BAD, "type": "dashed"},
+                              "label": {"color": BAD, "formatter": "budget", "fontFamily": mono,
+                                        "position": "insideStartTop"}}},
+            ],
+        }
+
+    async def train_rl(self) -> None:
+        """Train a fresh REINFORCE agent against the Architect's current circuit, with a live learning curve."""
+        if self.result is not None:
+            return
+        d, sched, dec = self.d, self.schedule, self.decoder
+        agent = rl.NoiseAgent(d, sched, dec, seed=int(self.round * 7919 + len(self.faults)))
+        log = rl.TrainLog()
+        state = {"attack": None, "stop": False}
+
+        def use() -> None:
+            a = state["attack"]
+            if a is None or self.result is not None:
+                return
+            self.faults = list(a["faults"])
+            self.ai_used = True
+            self.t = min(k[1] for k, _ in self.faults)
+            dlg.close()
+            ui.notify(f"RL Noise placed {a['n_faults']} fault(s), {a['cost']:.1f} bits. Submit to see it work. "
+                      "(AI rounds don't go on the leaderboard.)", timeout=6000)
+            self.refresh_all()
+
+        def close() -> None:
+            state["stop"] = True
+            dlg.close()
+
+        with ui.dialog().props("persistent") as dlg, ui.card().classes("sd-card p-6 gap-3") \
+                .style("min-width:760px;max-width:820px;background:#111823"):
+            ui.html('<div class="sd-kicker">RL NOISE · POLICY GRADIENT</div>', sanitize=False)
+            ui.label(f"Learning to break d = {d} · {sched}-order · {adv.DECODER_NAMES[dec]}") \
+                .classes("sd-display text-[19px] font-semibold")
+            ui.html(
+                '<div class="sd-dim" style="font-size:13px">The agent starts as random noise. It only sees the '
+                'alarms its faults have lit and picks the next fault; the decoder is a black box. Reward: fooling '
+                'the decoder, more for fewer bits. Policy <span class="sd-mono">softmax(θ + W·alarms)</span>, '
+                'trained with REINFORCE.</div>', sanitize=False).classes("w-full")
+            chart = ui.echart(self.rl_chart(agent.budget)).classes("w-full h-[330px]")
+            status = ui.html("", sanitize=False).classes("w-full sd-body")
+            with ui.row().classes("w-full gap-3 no-wrap"):
+                stop_btn = self.host_btn("Stop", lambda: state.update(stop=True), "ghost", "small w-[30%]")
+                use_btn = self.host_btn("Place its attack on the board", use, "primary", "small grow")
+                self.host_btn("Close", close, "ghost", "small w-[30%]")
+            use_btn.disable()
+
+        def draw(done: int) -> None:
+            chart.options["series"][0]["data"] = [list(x) for x in zip(log.episodes, log.win_rate)]
+            chart.options["series"][1]["data"] = [list(x) for x in zip(log.episodes, log.greedy_cost)]
+            chart.update()
+            wr = log.win_rate[-1] if log.win_rate else 0
+            best = log.best
+            status.content = (
+                f'<div class="sd-row"><span>Episodes</span><span class="v">{done} / {RL_EPISODES}</span></div>'
+                f'<div class="sd-row"><span>Recent win rate</span><span class="v" style="color:{AMBER}">'
+                f'{100 * wr:.0f}%</span></div>'
+                f'<div class="sd-row"><span>Cheapest win so far</span><span class="v" style="color:{CYAN}">'
+                + (f'{best["n_faults"]} faults · {best["cost"]:.1f} bits (episode {best["found_at"]})' if best
+                   else "none yet") + '</span></div>')
+
+        dlg.open()
+        self.rl_btn.disable()
+        draw(0)
+        done = 0
+        try:
+            while done < RL_EPISODES and not state["stop"]:
+                await run.io_bound(agent.train, RL_CHUNK, log=log)
+                done = log.episodes[-1]
+                draw(done)
+            if not dlg.value:
+                return
+            final = agent.greedy_attack()
+            best = log.best
+            a = final if (final and (best is None or final["cost"] <= best["cost"] + 1e-9)) else best
+            state["attack"] = a
+            stop_btn.disable()
+            if a is None:
+                status.content += (f'<div style="margin-top:8px;color:{GOOD}">After {done} attacks RL Noise never '
+                                   f'fooled the decoder within the {agent.budget:.0f}-bit budget. This circuit '
+                                   'holds.</div>')
+                return
+            ai = await run.io_bound(adv.ai_attack, d, sched, dec, 20)
+            others = [n for n in adv.DECODERS if n != dec
+                      and not adv.judge(d, sched, n, a["faults"])["noise_wins"]]
+            note = ""
+            if ai is not None and a["cost"] < ai["cost"] - 1e-9:
+                note = (f' Cheaper than the shortest-path AI Noise ({ai["cost"]:.1f} bits): the agent found a '
+                        'weakness of this particular decoder.')
+            if others:
+                note += (" The same faults do <b>not</b> beat "
+                         + " or ".join(adv.DECODER_NAMES[n] for n in others) + ".")
+            status.content += (f'<div style="margin-top:8px">Learned attack: <b>{a["n_faults"]} '
+                               f'fault{"s" if a["n_faults"] > 1 else ""}, {a["cost"]:.1f} bits</b>.{note}</div>')
+            use_btn.set_enabled(self.result is None)
+        finally:
+            self.rl_btn.set_enabled(self.result is None)
+
     # ------------------------------------------------------------------ submit
     async def submit(self) -> None:
         if self.result is not None:
@@ -380,6 +514,7 @@ class AdversaryView:
         self.next_btn.set_visibility(done)
         self.next_btn.text = "New match →" if self.round >= ROUNDS else "Next round →"
         self.ai_btn.set_enabled(not done)
+        self.rl_btn.set_enabled(not done)
 
     def refresh_topbar(self) -> None:
         if not self.host.adv_screen.visible:
@@ -388,7 +523,8 @@ class AdversaryView:
             f"Adversary · rotated surface code · d = {self.d} · circuit-level noise",
             '<span class="sd-pill amber">YOU ARE: NOISE</span>'
             f'<span class="sd-pill">Round {self.round} / {ROUNDS}</span>'
-            f'<span class="sd-pill">Score {self.noise_pts} – {self.arch_pts}</span>')
+            f'<span class="sd-pill">You (Noise) <b style="color:{AMBER}">{self.noise_pts}</b> – '
+            f'<b style="color:{CYAN}">{self.arch_pts}</b> Architect</span>')
 
     def refresh_timeline(self) -> None:
         T = self.mem.rounds

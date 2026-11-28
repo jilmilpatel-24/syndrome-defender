@@ -61,6 +61,24 @@ The Threshold Lab's *Hook: N vs Z* chart shows the same effect statistically.
 Every attack is propagated through the circuit three ways (numpy, Qiskit `Pauli.evolve`, an Aer stabilizer
 replay), and the game checks they agree.
 
+### RL Noise: an attacker that learns by playing
+**Train RL Noise** starts a reinforcement-learning agent from random noise and lets it attack the Architect's
+circuit for 6,000 episodes, with a live learning curve. It knows nothing about detector graphs: it sees only
+the alarms its faults have lit, picks the next fault, and is rewarded when the decoder is fooled (more for
+fewer bits). The policy is a linear softmax, `softmax(θ + W·alarms)`, trained with REINFORCE (baseline,
+entropy bonus, Adam) in pure numpy.
+
+Because the decoder is a black box to the agent, it finds each decoder's *own* weak spots. Against
+Union-Find on d = 5 N-order it learns a 2-data-fault attack (20.0 bits) that is cheaper than the
+shortest-path AI Noise (20.6 bits) and that MWPM and correlated MWPM both survive. On Z-order it never wins:
+the circuit holds.
+
+| Setup (d = 5, N-order) | Random noise wins | After training |
+|---|---|---|
+| MWPM | ~0.4% | ~100%, 2 faults |
+| Union-Find | ~1% | ~100%, 2 faults (20.0 bits, UF-only) |
+| Correlated MWPM | ~0.1% | ~100%, 2 faults |
+
 ## Repository layout
 
 | Folder | What's inside |
@@ -68,7 +86,8 @@ replay), and the game checks they agree.
 | `backend/syndrome_defender/play/` | **The game** (Python / NiceGUI): `app.py` screens and rules, `board.py` drawing |
 | `backend/syndrome_defender/` | Physics: surface code, Qiskit syndrome circuit, decoders, levels; plus a FastAPI server |
 | `backend/syndrome_defender/circuit_noise.py`, `adversary.py` | Adversary mode: circuit-level memory experiment, fault propagation (numpy, Qiskit `Pauli.evolve`, Aer replay), MWPM / Union-Find / correlated decoders, AI attacker, leaderboard |
-| `backend/tests/` | 58 automated tests |
+| `backend/syndrome_defender/rl_noise.py` | RL Noise: a REINFORCE agent that learns attacks by playing against a decoder |
+| `backend/tests/` | 62 automated tests |
 | `SyndromeDefender/` | Older Unity 6 version of the game (optional, talks to the FastAPI server) |
 | `docs/` | Notes, screenshots, presentation material |
 
