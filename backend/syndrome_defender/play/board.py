@@ -42,6 +42,8 @@ CSS = f"""
 }}
 .defect {{ animation: sd-dot 1.6s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }}
 @keyframes sd-dot {{ 0%, 100% {{ opacity: 1; transform: scale(1); }} 50% {{ opacity: .55; transform: scale(.7); }} }}
+.hint {{ animation: sd-hint 1.2s ease-in-out infinite; }}
+@keyframes sd-hint {{ 0%, 100% {{ opacity: 1; }} 50% {{ opacity: .35; }} }}
 .qmark {{ filter: drop-shadow(0 0 6px rgba(255,255,255,.18)); }}
 """
 
@@ -97,6 +99,7 @@ def render(
     marks: dict[int, str],
     reveal_truth: list[str] | None = None,
     reveal_decoder: dict[int, str] | None = None,
+    hints: dict[int, str] | None = None,
 ) -> str:
     """SVG content for the board.
 
@@ -104,6 +107,7 @@ def render(
     marks:          qubit -> "X" | "Z" | "Y" (the player's corrections)
     reveal_truth:   after Submit, label per qubit ("I", "X", "Z", "Y") of the REAL error
     reveal_decoder: after Submit, qubit -> letter the decoder applied
+    hints:          qubit -> ring colour, for the Hint button ("look here")
     """
     w, h = size(code)
     parts = [f'<rect x="0" y="0" width="{w}" height="{h}" fill="transparent"/>']
@@ -129,6 +133,10 @@ def render(
     for q, (cx, cy) in enumerate(code.data_xy):
         x, y = px(cx, cy)
         m = marks.get(q, "")
+
+        if hints and q in hints:
+            parts.append(f'<circle cx="{x}" cy="{y}" r="{0.25 * S:.1f}" fill="none" stroke="{hints[q]}" '
+                         f'stroke-width="3" stroke-dasharray="3 5" stroke-linecap="round" class="hint"/>')
 
         if reveal_truth is not None and reveal_truth[q] != "I":
             # the real error: dashed red ring + its letter

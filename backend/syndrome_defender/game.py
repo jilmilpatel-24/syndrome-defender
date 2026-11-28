@@ -48,6 +48,12 @@ LEVELS: list[dict] = [
         "measurement_error": 0.05,
         "lesson": "Measurements can be wrong too. A lit check might be a false alarm.",
     },
+    {
+        "id": 8, "name": "Close Call", "distance": 3, "mode": "bitflip", "p": 0.10,
+        "measurement_error": 0.0, "close_call": True,
+        "lesson": "Two different stories explain the same alarms, and only one saves the qubit. "
+                  "Count the flips: the story with fewer is usually the true one.",
+    },
 ]
 
 
@@ -73,6 +79,43 @@ def level(level_id: int) -> dict:
     raise KeyError(level_id)
 
 
+@lru_cache(maxsize=4)
+def _story_table(distance: int) -> dict:
+    """For a small bit-flip board: every X-error pattern, grouped by the alarms it lights.
+
+    Two patterns that light the same alarms are two "stories" for the same board. They either flip the
+    stored data the same way (same story, harmless difference) or opposite ways (different stories, and
+    only one of them can be right). For each alarm pattern we keep the fewest-flip pattern of each kind.
+    """
+    code = build(distance)
+    n = code.num_data
+    if n > 16:
+        raise ValueError("story table is only built for small boards (d = 3)")
+    allv = ((np.arange(2 ** n)[:, None] >> np.arange(n)) & 1).astype(np.uint8)
+    syn = (allv @ code.hz.T) % 2
+    cls = (allv @ code.logical_z) % 2
+    weight = allv.sum(axis=1)
+    table: dict = {}
+    for i in np.argsort(weight, kind="stable"):
+        key = (syn[i].tobytes(), int(cls[i]))
+        if key not in table:
+            table[key] = allv[i]
+    return table
+
+
+def two_stories(code: SurfaceCode, x_err: np.ndarray) -> list[dict]:
+    """The two fewest-flip explanations of the amber alarms that `x_err` lights, fewest flips first.
+    They differ by a full column, so exactly one of them saves the qubit."""
+    table = _story_table(code.distance)
+    syn = ((code.hz @ x_err) % 2).astype(np.uint8).tobytes()
+    stories = []
+    for cls in (0, 1):
+        v = table[(syn, cls)]
+        stories.append({"flips": int(v.sum()), "qubits": [int(q) for q in np.flatnonzero(v)],
+                        "is_true": bool(((v ^ x_err) @ code.logical_z) % 2 == 0)})
+    return sorted(stories, key=lambda s: s["flips"])
+
+
 def new_round(
     distance: int,
     p: float,
@@ -81,13 +124,23 @@ def new_round(
     min_errors: int = 1,
     seed: int | None = None,
     backend: str = "qiskit",
+    close_call: bool = False,
 ) -> Round:
     code = build(distance)
     rng = np.random.default_rng(seed)
-    # Re-sample until there is at least `min_errors` errors, so the board is never empty
-    for _ in range(1000):
+    if close_call and mode != "bitflip":
+        raise ValueError("close-call rounds use bit-flip noise")
+    # Re-sample until there is at least `min_errors` errors, so the board is never empty.
+    # A close-call round also needs two stories that differ by exactly one flip: a real decision.
+    stories = None
+    for _ in range(5000):
         err = noise.sample_error(code, p, mode, rng)
-        if int(np.count_nonzero(err.x | err.z)) >= min_errors:
+        if int(np.count_nonzero(err.x | err.z)) < min_errors:
+            continue
+        if not close_call:
+            break
+        stories = two_stories(code, err.x)
+        if stories[1]["flips"] - stories[0]["flips"] == 1:
             break
 
     if backend == "qiskit":
@@ -104,7 +157,8 @@ def new_round(
         id=uuid.uuid4().hex[:12],
         code=code,
         params={"distance": distance, "p": p, "mode": mode,
-                "measurement_error": measurement_error, "min_errors": min_errors},
+                "measurement_error": measurement_error, "min_errors": min_errors,
+                "close_call": close_call, "stories": stories},
         error=err,
         observed_syndrome=syn,
         backend=backend,
@@ -168,6 +222,12 @@ def submit(round_id: str, x_flips: list[int], z_flips: list[int], opponent: str 
     dec = _judge(code, rnd.error, dx, dz)
     rnd.submitted = True
 
+    # "Good call": the player's fix and the decoder's fix are the same story (they differ only by
+    # check patterns), i.e. the player made the most likely choice, whatever the noise actually did.
+    rx, rz = px ^ dx, pz ^ dz
+    same_story = (not code.syndrome(rx, rz).any()
+                  and not any(code.logical_flips(rx, rz).values()))
+
     if player["success"] and not dec["success"]:
         verdict = "player_beat_decoder"
     elif dec["success"] and not player["success"]:
@@ -188,6 +248,8 @@ def submit(round_id: str, x_flips: list[int], z_flips: list[int], opponent: str 
         "player": player,
         "decoder": dec,
         "verdict": verdict,
+        "good_call": bool(same_story),
+        "stories": rnd.params.get("stories"),
         "y_total": int(true_y.sum()),
         "y_caught": int((true_y & player_y).sum()),
         "y_caught_by_decoder": int((true_y & decoder_y).sum()),
@@ -198,6 +260,57 @@ def submit(round_id: str, x_flips: list[int], z_flips: list[int], opponent: str 
         },
         "true_syndrome": code.lit_checks(rnd.error.x, rnd.error.z),
     }
+
+
+def hint(round_id: str) -> dict:
+    """What the Hint button may reveal, from the most likely fix (MWPM on the alarms the player sees)."""
+    rnd = get_round(round_id)
+    code = rnd.code
+    syn = rnd.observed_syndrome
+    dx, dz = decoder.decode(code, syn)
+    fix = sorted(set(np.flatnonzero(dx)) | set(np.flatnonzero(dz)))
+    lit = {i for i, v in enumerate(syn) if v}
+    near = sorted({q for chk in code.checks if chk.id in lit for q in chk.qubits})
+    first = None
+    if fix:
+        q = int(fix[0])
+        first = {"qubit": q, "letter": "Y" if dx[q] and dz[q] else ("X" if dx[q] else "Z")}
+    return {"fewest_fixes": len(fix), "lit": len(lit), "near_alarms": [int(q) for q in near], "one_fix": first}
+
+
+HINT_COST = 25
+SPEED_BONUS = ((8.0, 30), (15.0, 15))   # (seconds, bonus) for a save made within that time
+STREAK_STEP, STREAK_MAX = 10, 40
+
+
+def round_points(saved: bool, beat: bool, y_caught: int = 0, seconds: float | None = None,
+                 streak: int = 0, hints: int = 0, good_call: bool = False) -> dict:
+    """Points for one round, as a breakdown the game can show.
+
+    streak = consecutive saves INCLUDING this one. A lost round that was still the most likely choice
+    (good_call) earns a small consolation: the player decided well and the noise was unlucky.
+    """
+    parts: list[tuple[str, int]] = []
+    if saved:
+        parts.append(("Qubit saved", 100))
+    if beat:
+        parts.append(("Beat the decoder", 50))
+    if y_caught:
+        parts.append(("Y Hunter", 25 * y_caught))
+    if saved and seconds is not None:
+        for limit, bonus in SPEED_BONUS:
+            if seconds <= limit:
+                parts.append((f"Fast (under {limit:.0f} s)", bonus))
+                break
+    if saved and streak >= 2:
+        parts.append((f"Streak ×{streak}", min(STREAK_STEP * (streak - 1), STREAK_MAX)))
+    if not saved and good_call:
+        parts.append(("Right call, unlucky noise", 25))
+    gross = sum(v for _, v in parts)
+    penalty = min(HINT_COST * hints, gross)
+    if hints:
+        parts.append((f"Hints used ×{hints}", -penalty))
+    return {"total": gross - penalty, "parts": parts}
 
 
 @lru_cache(maxsize=64)

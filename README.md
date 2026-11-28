@@ -47,6 +47,19 @@ Options: `--port 8090`, `--no-browser`, `--host 0.0.0.0` (lets teammates on the 
 
 Run the tests with `pytest` (inside `backend/`).
 
+## Playing well: tutorial, hints, speed and Close Call
+- **60-second tutorial** on first visit (and from *Rules* any time): the board, how errors light checks,
+  hidden pairs, the fewest-errors strategy, colours and Y errors, scoring.
+- **Hints** (button or **H**), 3 per round at −25 each: how many fixes the fewest-errors story needs, rings
+  on the qubits next to lit checks, then one qubit of the best fix.
+- **Timer and streaks:** a save under 8 s earns +30 (under 15 s +15); each save in a row adds +10 (up to +40).
+  The timer pauses while the rules are open or you review an earlier round.
+- **Right call, unlucky noise:** losing with the same story the decoder picked (the most likely one) still
+  earns +25, so a bad-luck round isn't a wasted one.
+- **Level 8, Close Call:** every round has exactly two stories that explain the alarms, one flip apart, and
+  only one saves the qubit. Count carefully: the shorter story is right about 80% of the time.
+- **Your record vs the decoder** on the menu: rounds, saves, who beat whom, right calls, best streak.
+
 ## Adversary mode: play as the noise
 In **Adversary** you attack: drop faults into the syndrome-measurement
 circuit (data errors, mid-CNOT faults, measurement flips, idle errors) and flip the logical qubit as cheaply as
@@ -114,7 +127,7 @@ player discovers the Z-order rule for themselves.
 | `backend/syndrome_defender/circuit_noise.py`, `adversary.py` | Adversary mode: circuit-level memory experiment, fault propagation (numpy, Qiskit `Pauli.evolve`, Aer replay), MWPM / Union-Find / correlated decoders, AI attacker, leaderboard |
 | `backend/syndrome_defender/rl_noise.py` | RL Noise: a REINFORCE agent that learns attacks by playing against a decoder |
 | `backend/syndrome_defender/arms_race.py` | Arms race: an AI Architect re-wires CNOT orders per check while RL Noise re-learns attacks |
-| `backend/tests/` | 65 automated tests |
+| `backend/tests/` | 93 automated tests |
 | `SyndromeDefender/` | Older Unity 6 version of the game (optional, talks to the FastAPI server) |
 | `docs/` | Notes, screenshots, presentation material |
 
