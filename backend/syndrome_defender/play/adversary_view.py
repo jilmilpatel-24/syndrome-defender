@@ -83,6 +83,9 @@ class AdversaryView:
         self.result: dict | None = None
         self.ai_used = False
         self.submitted_to_board = False
+        self.history: list[dict] = []   # submitted rounds of this match, for review
+        self.viewing: int | None = None  # round being reviewed (None = the live round)
+        self._live: dict = {}
         self.img = None
         self.img_d = 0
         ui.add_css(CSS)
@@ -105,7 +108,7 @@ class AdversaryView:
 
     @property
     def locked(self) -> bool:
-        return bool(self.faults) or self.result is not None
+        return bool(self.faults) or self.result is not None or self.viewing is not None
 
     # ------------------------------------------------------------------ layout
     def build(self) -> None:
@@ -168,6 +171,8 @@ class AdversaryView:
                     self.submit_btn = self.host_btn("Submit attack", self.submit, "primary", "grow")
                     self.lb_btn = self.host_btn("Leaderboard", self.open_leaderboard, "ghost", "w-[38%]")
                     self.next_btn = self.host_btn("Next round →", self.next_round, "primary", "grow")
+                    self.return_btn = self.host_btn("← Back to the current round", self.return_to_current,
+                                                    "primary", "grow")
 
     def host_btn(self, text, fn, kind, extra):
         return ui.button(text, on_click=fn, color=None).props("flat no-caps").classes(f"sd-btn {kind} {extra}")
@@ -824,14 +829,19 @@ class AdversaryView:
         else:
             self.arch_pts += 1
         self.t = self.mem.rounds + 1
+        snap = {"n": self.round, "d": self.d, "schedule": self.schedule, "decoder": self.decoder,
+                "faults": list(self.faults), "result": res, "ai_used": self.ai_used, "meta": ""}
+        self.history.append(snap)
         self.refresh_all()
         # independent check of the same attack with Qiskit: Pauli.evolve and an Aer replay
-        ok = await run.io_bound(self._qiskit_check, list(self.faults))
-        self.board_meta.text = (f"decoder replied in {res['decoder_ms']:.2f} ms · "
-                                + ("Qiskit Pauli.evolve + Aer replay agree ✓" if ok else "Qiskit check MISMATCH"))
+        ok = await run.io_bound(self._qiskit_check, list(snap["faults"]), snap["d"], snap["schedule"])
+        snap["meta"] = (f"decoder replied in {res['decoder_ms']:.2f} ms · "
+                        + ("Qiskit Pauli.evolve + Aer replay agree ✓" if ok else "Qiskit check MISMATCH"))
+        if self.viewing is None:
+            self.board_meta.text = snap["meta"]
 
-    def _qiskit_check(self, faults) -> bool:
-        mem = self.mem
+    def _qiskit_check(self, faults, d: int, schedule: str) -> bool:
+        mem = cn.memory(d, schedule)
         e = cn.propagate(mem, [faults])
         meas, final = cn.propagate_qiskit(mem, faults)
         zd, xd, obs = cn.replay_on_aer(mem, faults)
@@ -839,13 +849,68 @@ class AdversaryView:
                     and e.obs[0] == obs)
 
     def next_round(self) -> None:
+        if self.viewing is not None:
+            self.return_to_current()
+            return
         if self.round >= ROUNDS:  # new match
             self.round, self.noise_pts, self.arch_pts = 1, 0, 0
+            self.history = []
         else:
             self.round += 1
         self.faults, self.result, self.ai_used, self.submitted_to_board = [], None, False, False
         self.t = 1
         self.refresh_all()
+
+    # ------------------------------------------------------------------ reviewing earlier rounds
+    LIVE_STATE = ("d", "schedule", "decoder", "faults", "result", "t", "ai_used", "submitted_to_board")
+
+    def view_round(self, k: int) -> None:
+        if k == self.round:
+            self.return_to_current()
+            return
+        if k > len(self.history) or k > self.round:
+            ui.notify("Finish the current round first.", timeout=2500)
+            return
+        if self.viewing is None:  # keep the live round exactly as it is
+            self._live = {key: getattr(self, key) for key in self.LIVE_STATE}
+            self._live["faults"] = list(self.faults)
+            self._live["meta"] = self.board_meta.text
+        snap = self.history[k - 1]
+        self.viewing = k
+        self.d, self.schedule, self.decoder = snap["d"], snap["schedule"], snap["decoder"]
+        self.faults, self.result, self.ai_used = list(snap["faults"]), snap["result"], snap["ai_used"]
+        self.submitted_to_board = True
+        self.t = cn.memory(self.d, self.schedule).rounds + 1
+        self.refresh_all()
+        self.board_meta.text = snap["meta"]
+
+    def return_to_current(self) -> None:
+        if self.viewing is None:
+            return
+        self.viewing = None
+        for key in self.LIVE_STATE:
+            setattr(self, key, self._live[key])
+        self.refresh_all()
+        self.board_meta.text = self._live.get("meta", "")
+
+    def draw_round_nav(self) -> None:
+        nav = self.host.round_nav
+        nav.clear()
+        with nav:
+            ui.label("ROUND").classes("lbl")
+            for k in range(1, ROUNDS + 1):
+                done = k <= len(self.history)
+                b = ui.button(str(k), on_click=lambda k=k: self.view_round(k), color=None).props("flat no-caps")
+                if self.viewing == k:
+                    b.classes("view")
+                elif k == self.round:
+                    b.classes("cur")
+                elif done:
+                    b.classes("done")
+                else:
+                    b.classes("locked")
+                b.tooltip("current round" if k == self.round else f"review round {k}" if done
+                          else "finish the current round first")
 
     # ------------------------------------------------------------------ leaderboard
     def open_leaderboard(self) -> None:
@@ -905,14 +970,17 @@ class AdversaryView:
         self.refresh_status()
         self.refresh_board()
         done = self.result is not None
-        self.undo_btn.set_visibility(not done)
-        self.submit_btn.set_visibility(not done)
+        review = self.viewing is not None
+        self.undo_btn.set_visibility(not done and not review)
+        self.submit_btn.set_visibility(not done and not review)
         self.submit_btn.set_enabled(bool(self.faults))
-        self.lb_btn.set_visibility(done)
-        self.next_btn.set_visibility(done)
+        self.lb_btn.set_visibility(done and not review)
+        self.next_btn.set_visibility(done and not review)
+        self.return_btn.set_visibility(review)
+        self.return_btn.text = f"← Back to round {self.round}"
         self.next_btn.text = "New match →" if self.round >= ROUNDS else "Next round →"
-        self.ai_btn.set_enabled(not done)
-        self.rl_btn.set_enabled(not done)
+        self.ai_btn.set_enabled(not done and not review)
+        self.rl_btn.set_enabled(not done and not review)
         self.race_btn.set_enabled(not self.locked)
         self.patch_btn.set_enabled(not self.locked)
 
@@ -922,9 +990,9 @@ class AdversaryView:
         self.host.set_topbar(
             f"Adversary · rotated surface code · d = {self.d} · circuit-level noise",
             '<span class="sd-pill amber">YOU ARE: NOISE</span>'
-            f'<span class="sd-pill">Round {self.round} / {ROUNDS}</span>'
             f'<span class="sd-pill">You (Noise) <b style="color:{AMBER}">{self.noise_pts}</b> – '
             f'<b style="color:{CYAN}">{self.arch_pts}</b> Architect</span>')
+        self.draw_round_nav()
 
     def refresh_timeline(self) -> None:
         T = self.mem.rounds
@@ -1033,6 +1101,12 @@ class AdversaryView:
                 tip = (f" With Z-order, hooks spread sideways: you need {need} real faults, and the budget only "
                        f"buys {need - 1}.")
             self.status_body.content = why + tip
+        if self.viewing is not None:
+            self.status_body.content = (_c(CYAN, f"Reviewing round {self.viewing}: d = {self.d}, "
+                                                 f"{ar.describe(self.d, self.schedule)}, "
+                                                 f"{adv.DECODER_NAMES[self.decoder]}. Finished rounds can't be "
+                                                 "replayed.") + "<br><br>" + self.status_body.content)
+            return
         if self.round >= ROUNDS:
             winner = ("Noise" if self.noise_pts > self.arch_pts else "Architect" if self.arch_pts > self.noise_pts
                       else "Nobody")

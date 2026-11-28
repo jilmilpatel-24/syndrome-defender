@@ -68,6 +68,17 @@ body { color: var(--text); font-family: 'Inter', 'Segoe UI', system-ui, sans-ser
 /* pills, chips, cards */
 .sd-pill { font-family: 'JetBrains Mono', monospace; font-size: 11.5px; padding: 5px 11px; border-radius: 999px;
            border: 1px solid var(--line2); background: var(--panel); color: var(--text); white-space: nowrap; }
+.sd-rounds { display: flex; align-items: center; gap: 4px; padding: 3px 4px 3px 11px; border-radius: 999px;
+             border: 1px solid var(--line); background: #111823; }
+.sd-rounds .lbl { font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--dim); margin-right: 4px; }
+.sd-rounds .q-btn { min-height: 24px !important; min-width: 26px !important; padding: 0 !important; border-radius: 999px !important;
+                    font-family: 'JetBrains Mono', monospace; font-size: 11.5px; font-weight: 600;
+                    color: var(--dim) !important; background: transparent !important; border: 1px solid transparent; }
+.sd-rounds .q-btn.done { color: #E6EDF6 !important; border-color: #2C3A4F; }
+.sd-rounds .q-btn.done:hover { border-color: #38BDF8; }
+.sd-rounds .q-btn.cur { color: var(--amber) !important; border-color: rgba(245,165,36,.7); background: rgba(245,165,36,.12) !important; }
+.sd-rounds .q-btn.view { color: #38BDF8 !important; border-color: #38BDF8; background: rgba(56,189,248,.12) !important; }
+.sd-rounds .q-btn.locked { opacity: .35; cursor: not-allowed; }
 .sd-pill.amber { color: var(--amber); border-color: rgba(245,165,36,.5); background: rgba(245,165,36,.09); }
 .sd-chip { font-family: 'JetBrains Mono', monospace; font-size: 10.5px; padding: 2px 7px; border-radius: 6px;
            background: #1A2433; color: var(--dim); white-space: nowrap; }
@@ -185,6 +196,9 @@ class GameView:
         self.revealed = False
         self.lab_mixed = False
         self.measure_ms = 0.0
+        self.history: list[dict] = []        # finished rounds of this level, for review
+        self.viewing: int | None = None      # round number being reviewed (None = the current round)
+        self.saved_active = False
 
         ui.add_head_html(FONTS)
         ui.add_css(PAGE_CSS)
@@ -211,6 +225,7 @@ class GameView:
         self.lab.set_visibility(name == "lab")
         self.adv_screen.set_visibility(name == "adv")
         self.back_btn.set_visibility(name != "menu")
+        self.round_nav.set_visibility(name in ("game", "adv"))
         if name == "adv":
             self.adversary.refresh_topbar()
         if name == "menu":
@@ -230,7 +245,24 @@ class GameView:
                 self.top_sub = ui.label().classes("sd-sub")
             with ui.row().classes("items-center gap-2 no-wrap"):
                 self.top_pills = ui.html("", sanitize=False).classes("flex gap-2")
-                self.back_btn = btn("← Levels", lambda: self.show("menu"), "ghost", "small")
+                self.round_nav = ui.element("div").classes("sd-rounds")
+                self.back_btn = btn("✕ Exit to menu", self.request_exit, "ghost", "small")
+
+    def request_exit(self) -> None:
+        """Back to the main menu; asks first if that would throw away a level or match in progress."""
+        in_level = self.game_screen.visible and self.level and self.round_no > 0 and not self.level_finished
+        if not in_level:  # menu, lab, or the Adversary match (which waits for you when you come back)
+            self.show("menu")
+            return
+        what = f"Level {self.level['id']}: round {self.round_no} of {ROUNDS_PER_LEVEL}, {self.score} pts"
+        with ui.dialog() as dlg, ui.card().classes("sd-card p-6 gap-3").style("min-width:420px;background:#111823"):
+            ui.label("Leave the game?").classes("sd-display text-[19px] font-semibold")
+            ui.html(f'<div class="sd-dim" style="font-size:13.5px">Your progress will be lost ({what}).</div>',
+                    sanitize=False)
+            with ui.row().classes("w-full gap-3 no-wrap mt-2"):
+                btn("Keep playing", dlg.close, "ghost", "small grow")
+                btn("Exit to menu", lambda: (dlg.close(), self.show("menu")), "primary", "small grow")
+        dlg.open()
 
     def set_topbar(self, sub: str, pills: str) -> None:
         self.top_sub.text = sub
@@ -367,6 +399,9 @@ class GameView:
                         self.clear_btn = btn("Clear marks", self.clear_marks, "ghost", "w-[40%]")
                         self.submit_btn = btn("Submit correction", self.submit, "primary", "grow")
                         self.next_btn = btn("Next round →", self.on_next, "primary", "grow")
+                        self.return_btn = btn("← Back to the current round", self.return_to_current, "primary",
+                                              "grow")
+                        self.return_btn.set_visibility(False)
         self.img = None
         self.img_distance = 0
 
@@ -394,9 +429,8 @@ class GameView:
         lv = self.level
         self.set_topbar(
             f"Level {lv['id']} · {lv['name']} · d = {lv['distance']} · {NOISE_SHORT[lv['mode']]}",
-            self.rival_pill()
-            + f'<span class="sd-pill">Round {min(self.round_no, ROUNDS_PER_LEVEL)} / {ROUNDS_PER_LEVEL}</span>'
-            + f'<span class="sd-pill">Score {self.score}</span>')
+            self.rival_pill() + f'<span class="sd-pill">Score {self.score}</span>')
+        self.draw_round_nav()
 
         def bar(label, n, color):
             return (f'<div class="sd-row"><span>{label}</span><span class="v">{n} / {ROUNDS_PER_LEVEL} saved</span></div>'
@@ -411,6 +445,79 @@ class GameView:
             '<span class="sd-dim" style="font-size:13px;font-weight:500"> pts</span></span></div>'
             + bar("You", self.player_saves, AMBER) + bar(self.rival, self.decoder_saves, CYAN)
             + f'<div class="sd-row" style="padding-top:0"><span class="sd-dim">This round</span>{gain}</div>')
+
+    def draw_round_nav(self) -> None:
+        """Round chips: finished rounds can be reviewed, future rounds stay locked until this one is done."""
+        self.round_nav.clear()
+        with self.round_nav:
+            ui.label("ROUND").classes("lbl")
+            for k in range(1, ROUNDS_PER_LEVEL + 1):
+                done = k <= len(self.history)
+                cur = k == self.round_no
+                b = ui.button(str(k), on_click=lambda k=k: self.view_round(k), color=None).props("flat no-caps")
+                if self.viewing == k:
+                    b.classes("view")
+                elif cur:
+                    b.classes("cur")
+                elif done:
+                    b.classes("done")
+                else:
+                    b.classes("locked")
+                b.tooltip("current round" if cur else f"review round {k}" if done
+                          else "finish the current round first")
+
+    def view_round(self, k: int) -> None:
+        if self.busy or not self.level:
+            return
+        if k == self.round_no:
+            self.return_to_current()
+            return
+        if k > len(self.history):
+            ui.notify("Finish the current round first.", timeout=2500)
+            return
+        if self.viewing is None:
+            self.saved_active = self.round_active
+        self.viewing = k
+        self.round_active = False
+        self.render_snapshot(self.history[k - 1], review=True)
+        self.submit_btn.set_visibility(False)
+        self.next_btn.set_visibility(False)
+        self.clear_btn.set_visibility(False)
+        self.return_btn.text = f"← Back to round {self.round_no}"
+        self.return_btn.set_visibility(True)
+        self.draw_round_nav()
+
+    def return_to_current(self) -> None:
+        if self.viewing is None:
+            return
+        self.viewing = None
+        self.return_btn.set_visibility(False)
+        self.clear_btn.set_visibility(True)
+        if self.level_finished:
+            self.render_snapshot(self.history[-1])
+            self.finish_level()
+        elif self.revealed:
+            self.render_snapshot(self.history[-1])
+            self.set_buttons(False)
+        else:
+            self.round_active = self.saved_active
+            self.draw_board()
+            self.set_side("Your move", self.how_to_play())
+            self.set_buttons(True)
+        self.draw_round_nav()
+
+    def render_snapshot(self, snap: dict, review: bool = False) -> None:
+        self.img.content = board.render(snap["code"], snap["lit"], snap["marks"], snap["truth"], snap["dec"])
+        tag = (f'<span class="sd-pill" style="margin-left:10px;color:#38BDF8;border-color:#38BDF8">reviewing</span>'
+               if review else "")
+        self.board_title.content = (f'<span class="sd-display" style="font-size:16px;font-weight:600">'
+                                    f'Syndrome · round {snap["n"]}</span>{tag}')
+        self.live.content = '<span class="sd-dim">revealed: real errors and the decoder\'s fix</span>'
+        body = snap["body"]
+        if review:
+            body = (c("#38BDF8", f"Reviewing round {snap['n']} (+{snap['gained']} pts). Finished rounds can't be "
+                                 "replayed.") + "<br><br>" + body)
+        self.set_side(snap["title"], body, snap["tone"])
 
     def update_setup(self) -> None:
         lv = self.level
@@ -436,6 +543,9 @@ class GameView:
         self.y_caught_total = self.y_seen_total = 0
         self.last_gain = 0
         self.level_finished = False
+        self.history, self.viewing = [], None
+        self.return_btn.set_visibility(False)
+        self.clear_btn.set_visibility(True)
         self.update_setup()
         self.show("game")
         await self.next_round()
@@ -622,6 +732,9 @@ class GameView:
             body += f"<br><br>{c(WARN, '<b>Some sensors lied this round:</b>')} the lit checks you saw weren't the true syndrome."
 
         self.set_side(title, body, tone)
+        self.history.append({"n": self.round_no, "code": self.code, "lit": set(res["true_syndrome"]),
+                             "marks": dict(self.marks), "truth": res["true_error"]["labels"], "dec": dec_letters,
+                             "title": title, "body": body, "tone": tone, "gained": gained})
         self.update_hud()
         self.next_btn.text = "Finish level →" if self.round_no >= ROUNDS_PER_LEVEL else "Next round →"
         self.set_buttons(False)
@@ -665,8 +778,18 @@ class GameView:
         if not e.action.keydown or e.action.repeat:
             return
         if e.key.escape:
-            self.show("menu")
-        elif self.adv_screen.visible:
+            if self.adv_screen.visible and self.adversary.viewing is not None:
+                self.adversary.return_to_current()
+            elif self.viewing is not None:
+                self.return_to_current()
+            else:
+                self.request_exit()
+            return
+        if self.game_screen.visible and self.viewing is not None:
+            if e.key.enter or e.key.space:
+                self.return_to_current()
+            return
+        if self.adv_screen.visible:
             if e.key.backspace:
                 self.adversary.undo()
             elif e.key.enter:
