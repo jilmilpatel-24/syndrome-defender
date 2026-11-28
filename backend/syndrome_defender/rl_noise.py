@@ -71,6 +71,17 @@ class NoiseAgent:
         self._v = [np.zeros_like(self.theta), np.zeros_like(self.W)]
         self._t = 0
 
+    def retarget(self, schedule: str) -> None:
+        """Keep what the agent has learned, but attack a re-wired circuit (same fault list, new effects).
+        Used by the arms race: the Architect changes the circuit, the Noise adapts."""
+        mdl = adv.model(self.d, schedule)
+        assert mdl.faults == self.faults
+        e = mdl.effects
+        self.schedule = schedule
+        self.zdet, self.xdet = e.zdet.astype(np.uint8), e.xdet.astype(np.uint8)
+        self.obs = e.obs.astype(np.uint8)
+        self.baseline = 0.0
+
     # ------------------------------------------------------------------ policy
     def _probs(self, s: np.ndarray, mask: np.ndarray) -> np.ndarray:
         """s is the list of lit state bits (sparse: only a handful of alarms are ever lit)."""

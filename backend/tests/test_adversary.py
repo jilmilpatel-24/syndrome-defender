@@ -132,3 +132,53 @@ def test_rl_training_continues_a_log():
     log = agent.train(512)
     agent.train(512, log=log)
     assert log.episodes[-1] == 1024
+
+
+# --------------------------------------------------------------------------
+# Per-check CNOT orders and the arms race (AI Architect vs RL Noise)
+# --------------------------------------------------------------------------
+from syndrome_defender import arms_race as ar  # noqa: E402
+from syndrome_defender import circuit_noise as cn  # noqa: E402
+
+
+def test_per_check_schedule_matches_global_and_mixes():
+    code = cn.memory(5, "N").code
+    n = len(cn.x_check_ids(code))
+    assert cn.memory(5, "Z" * n).cnot_order == cn.memory(5, "Z").cnot_order
+    inner = ar.interior_checks(5)
+    mixed = "".join("Z" if c == inner[0] else "N" for c in cn.x_check_ids(code))
+    assert ar.describe(5, mixed) == f"mixed: {len(inner) - 1} of {len(inner)} checks N"
+    assert adv.effective_distance(5, "Z" * n) == 5
+
+
+def test_per_check_schedule_propagation_agrees_with_qiskit():
+    code = cn.memory(3, "N").code
+    sched = "".join("ZN"[i % 2] for i in range(len(cn.x_check_ids(code))))
+    mem = cn.memory(3, sched)
+    faults = [(("cnot", 1, c, 2), "X") for c in ar.interior_checks(3)] + [(("data", 2, 4), "Y")]
+    e = cn.propagate(mem, [faults])
+    meas, final = cn.propagate_qiskit(mem, faults)
+    assert (e.meas[0] == meas).all() and (e.final[0] == final).all()
+
+
+def test_arms_race_rediscovers_z_order_on_d3():
+    race = ar.ArmsRace(3, "mwpm", episodes=1500)
+    race.run()
+    assert race.outcome == "holds"
+    assert ar.exposed_checks(3, race.schedule) == []
+    assert race.rounds[0].attack is not None and race.rounds[0].hooked_checks
+    assert adv.effective_distance(3, race.schedule) == 3
+
+
+def test_player_architect_patching_the_blamed_check_wins_on_d3():
+    race = ar.ArmsRace(3, "mwpm", episodes=1500, seed=3)
+    patches = 0
+    while patches < 6:
+        r = race.noise_move()
+        if race.done:
+            break
+        assert r.fixes, "every N-order attack on d=3 has a check that fixes it"
+        res = race.human_move([r.fixes[0]])
+        assert res["stops_last"] and not res["to_n"]
+        patches += 1
+    assert race.outcome == "holds" and patches == len(ar.interior_checks(3))

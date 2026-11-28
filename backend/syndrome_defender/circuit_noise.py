@@ -42,7 +42,7 @@ import numpy as np
 
 from .surface_code import SurfaceCode, build
 
-SCHEDULES = ("N", "Z")
+SCHEDULES = ("N", "Z")  # one order for every X-check; a string like "NZZN..." gives each X-check its own
 ORDERS = {"Z": ("TL", "TR", "BL", "BR"), "N": ("TL", "BL", "TR", "BR")}
 Z_CHECK_ORDER = ORDERS["N"]
 
@@ -111,15 +111,31 @@ class Memory:
         return list(self.cnot_order[chk.id][key[3]:]) if spreads else []
 
 
+def x_check_ids(code: SurfaceCode) -> list[int]:
+    """X-check ids, in the order a per-check schedule string lists them."""
+    return [c.id for c in code.checks if c.kind == "X"]
+
+
+def per_check(code: SurfaceCode, schedule: str) -> dict[int, str]:
+    """X-check id -> "N" or "Z" for a global ("N"/"Z") or per-check ("NZZN...") schedule."""
+    xs = x_check_ids(code)
+    if schedule in SCHEDULES:
+        return {c: schedule for c in xs}
+    if len(schedule) != len(xs) or set(schedule) - set(SCHEDULES):
+        raise ValueError(f"schedule must be 'N', 'Z' or one of N/Z per X-check ({len(xs)} letters)")
+    return dict(zip(xs, schedule))
+
+
 def _build_ops(code: SurfaceCode, rounds: int, schedule: str):
     n = code.num_data
     anc = {c.id: n + c.id for c in code.checks}
     zs = [c for c in code.checks if c.kind == "Z"]
     xs = [c for c in code.checks if c.kind == "X"]
+    xorder = per_check(code, schedule)
     order = {}
     for c in code.checks:
         cs = corners(code, c)
-        slots = Z_CHECK_ORDER if c.kind == "Z" else ORDERS[schedule]
+        slots = Z_CHECK_ORDER if c.kind == "Z" else ORDERS[xorder[c.id]]
         order[c.id] = tuple(cs[s] for s in slots if s in cs)
 
     ops: list[tuple] = []
@@ -131,7 +147,7 @@ def _build_ops(code: SurfaceCode, rounds: int, schedule: str):
         for layer in range(4):
             for c in checks:
                 cs = corners(code, c)
-                slots = Z_CHECK_ORDER if c.kind == "Z" else ORDERS[schedule]
+                slots = Z_CHECK_ORDER if c.kind == "Z" else ORDERS[xorder[c.id]]
                 s = slots[layer]
                 if s not in cs:
                     continue
@@ -168,9 +184,9 @@ def _build_ops(code: SurfaceCode, rounds: int, schedule: str):
 
 @lru_cache(maxsize=None)
 def memory(distance: int, schedule: str = "N", rounds: int | None = None) -> Memory:
-    if schedule not in SCHEDULES:
-        raise ValueError(f"schedule must be one of {SCHEDULES}")
     code = build(distance)
+    if len(set(per_check(code, schedule).values())) == 1 and schedule not in SCHEDULES:
+        return memory(distance, schedule[0], rounds)  # "NNNN..." is just "N"
     rounds = rounds or distance
     ops, order, meas_keys = _build_ops(code, rounds, schedule)
     z_ids = [c.id for c in code.checks if c.kind == "Z"]

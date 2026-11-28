@@ -79,6 +79,32 @@ the circuit holds.
 | Union-Find | ~1% | ~100%, 2 faults (20.0 bits, UF-only) |
 | Correlated MWPM | ~0.1% | ~100%, 2 faults |
 
+### Arms race: AI Architect vs RL Noise
+**Arms race** (in the Architect card) lets every X-check pick its own CNOT order, N or Z, and plays the two AIs
+against each other. The circuit starts all N-order. Each round, RL Noise (warm-started from the last round)
+re-learns an attack on the current circuit. Then the AI Architect re-wires the one check that stops the most
+attacks Noise has *ever* found (fictitious play), breaking ties by effective distance. Nobody tells the
+Architect about hooks.
+
+Before the race declares the circuit safe, it retries with a fresh RL agent and then checks with the exact
+shortest-path search.
+
+What it finds:
+- **MWPM and Union-Find, d = 5:** in about 9 rounds (about 25 s) every interior check ends up in Z-order and
+  the effective distance climbs from 3 to 5. The race **rediscovers the Z-order rule from play alone**.
+- **Correlated MWPM:** RL Noise can find a 2-fault attack (a Y fault mid-CNOT on a Z-check plus a Z fault on
+  an X-check, 21.2 bits) that beats it under *every* CNOT order, while MWPM and Union-Find survive it. The
+  race reports that the weakness is in the decoder, not the circuit: the X-half of the attack tricks the
+  decoder's "trust Y-linked edges" step.
+
+**Play against this circuit** loads the Architect's final wiring into the game.
+
+**You patch it** puts *you* in the Architect's seat. RL Noise attacks, its faults show up on a check map (hooked
+check in red, hit qubits marked), and you re-wire one check per round. Feedback after each patch tells you
+whether it stopped the attack and why. You win when neither RL Noise nor the shortest-path scout can break
+the circuit, and you're graded on wasted patches. A perfect d = 5 run takes 8 patches, which is how the
+player discovers the Z-order rule for themselves.
+
 ## Repository layout
 
 | Folder | What's inside |
@@ -87,7 +113,8 @@ the circuit holds.
 | `backend/syndrome_defender/` | Physics: surface code, Qiskit syndrome circuit, decoders, levels; plus a FastAPI server |
 | `backend/syndrome_defender/circuit_noise.py`, `adversary.py` | Adversary mode: circuit-level memory experiment, fault propagation (numpy, Qiskit `Pauli.evolve`, Aer replay), MWPM / Union-Find / correlated decoders, AI attacker, leaderboard |
 | `backend/syndrome_defender/rl_noise.py` | RL Noise: a REINFORCE agent that learns attacks by playing against a decoder |
-| `backend/tests/` | 62 automated tests |
+| `backend/syndrome_defender/arms_race.py` | Arms race: an AI Architect re-wires CNOT orders per check while RL Noise re-learns attacks |
+| `backend/tests/` | 65 automated tests |
 | `SyndromeDefender/` | Older Unity 6 version of the game (optional, talks to the FastAPI server) |
 | `docs/` | Notes, screenshots, presentation material |
 
