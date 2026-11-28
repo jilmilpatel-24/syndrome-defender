@@ -47,13 +47,28 @@ Options: `--port 8090`, `--no-browser`, `--host 0.0.0.0` (lets teammates on the 
 
 Run the tests with `pytest` (inside `backend/`).
 
+## Adversary mode: play as the noise
+In **Adversary** you attack: drop faults into the syndrome-measurement
+circuit (data errors, mid-CNOT faults, measurement flips, idle errors) and flip the logical qubit as cheaply as
+possible. Each fault costs −log₂ p bits, and the budget is just under what a well-built code needs.
+
+The **Architect** picks the board (d = 3 / 5), the CNOT order of the X-checks and the decoder (MWPM,
+Union-Find, correlated MWPM). With **N-order** a single fault on a check's helper qubit is copied onto two data
+qubits *along* the logical column (a **hook error**), so the effective distance drops (d = 5: 5 → 3,
+d = 3: 3 → 2) and Noise wins with 2 faults instead of 3. **Z-order** turns the hook sideways and the code holds.
+The Threshold Lab's *Hook: N vs Z* chart shows the same effect statistically.
+
+Every attack is propagated through the circuit three ways (numpy, Qiskit `Pauli.evolve`, an Aer stabilizer
+replay), and the game checks they agree.
+
 ## Repository layout
 
 | Folder | What's inside |
 |---|---|
 | `backend/syndrome_defender/play/` | **The game** (Python / NiceGUI): `app.py` screens and rules, `board.py` drawing |
 | `backend/syndrome_defender/` | Physics: surface code, Qiskit syndrome circuit, decoders, levels; plus a FastAPI server |
-| `backend/tests/` | 38 automated tests |
+| `backend/syndrome_defender/circuit_noise.py`, `adversary.py` | Adversary mode: circuit-level memory experiment, fault propagation (numpy, Qiskit `Pauli.evolve`, Aer replay), MWPM / Union-Find / correlated decoders, AI attacker, leaderboard |
+| `backend/tests/` | 58 automated tests |
 | `SyndromeDefender/` | Older Unity 6 version of the game (optional, talks to the FastAPI server) |
 | `docs/` | Notes, screenshots, presentation material |
 

@@ -16,9 +16,11 @@ import time
 
 from nicegui import app, run, ui
 
+from .. import adversary as adv
 from .. import game
 from ..surface_code import build
 from . import board
+from .adversary_view import AdversaryView
 
 ROUNDS_PER_LEVEL = 5
 PHYSICAL_RATES = [0.02, 0.04, 0.06, 0.08, 0.10, 0.12, 0.14, 0.16]
@@ -56,64 +58,64 @@ body { color: var(--text); font-family: 'Inter', 'Segoe UI', system-ui, sans-ser
 
 /* top bar */
 .sd-top { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 16px;
-          padding: 14px 28px; border-bottom: 1px solid var(--line); background: rgba(10,15,23,.85);
+          padding: 10px 24px; border-bottom: 1px solid var(--line); background: rgba(10,15,23,.85);
           position: sticky; top: 0; z-index: 10; backdrop-filter: blur(8px); }
-.sd-brand { font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 21px; letter-spacing: .14em; color: var(--text); }
+.sd-brand { font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 17px; letter-spacing: .14em; color: var(--text); }
 .sd-sep { width: 1px; height: 22px; background: var(--line2); }
-.sd-sub { color: var(--dim); font-size: 14px; }
-.sd-main { width: 100%; max-width: 1360px; margin: 0 auto; padding: 26px 28px 40px; }
+.sd-sub { color: var(--dim); font-size: 13px; }
+.sd-main { width: 100%; max-width: 1220px; margin: 0 auto; padding: 20px 24px 32px; }
 
 /* pills, chips, cards */
-.sd-pill { font-family: 'JetBrains Mono', monospace; font-size: 13px; padding: 6px 13px; border-radius: 999px;
+.sd-pill { font-family: 'JetBrains Mono', monospace; font-size: 11.5px; padding: 5px 11px; border-radius: 999px;
            border: 1px solid var(--line2); background: var(--panel); color: var(--text); white-space: nowrap; }
 .sd-pill.amber { color: var(--amber); border-color: rgba(245,165,36,.5); background: rgba(245,165,36,.09); }
-.sd-chip { font-family: 'JetBrains Mono', monospace; font-size: 11.5px; padding: 3px 8px; border-radius: 6px;
+.sd-chip { font-family: 'JetBrains Mono', monospace; font-size: 10.5px; padding: 2px 7px; border-radius: 6px;
            background: #1A2433; color: var(--dim); white-space: nowrap; }
 .sd-card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
-.sd-card-title { font-size: 13.5px; color: var(--dim); margin-bottom: 10px; }
-.sd-kicker { font-family: 'JetBrains Mono', monospace; font-size: 12.5px; letter-spacing: .12em; color: var(--amber); }
+.sd-card-title { font-size: 12.5px; color: var(--dim); margin-bottom: 10px; }
+.sd-kicker { font-family: 'JetBrains Mono', monospace; font-size: 11px; letter-spacing: .12em; color: var(--amber); }
 
 /* buttons */
-.sd-btn { border-radius: 10px !important; font-weight: 600 !important; font-size: 15px !important;
-          min-height: 50px; letter-spacing: 0 !important; text-transform: none !important; }
+.sd-btn { border-radius: 10px !important; font-weight: 600 !important; font-size: 13.5px !important;
+          min-height: 42px; letter-spacing: 0 !important; text-transform: none !important; }
 .sd-btn .q-focus-helper { display: none; }
 .sd-btn.primary { background: var(--amber) !important; color: #170F02 !important; }
 .sd-btn.primary:hover { background: #FFB83D !important; }
 .sd-btn.ghost { background: var(--panel) !important; color: var(--text) !important; border: 1px solid var(--line2); }
 .sd-btn.ghost:hover { border-color: #3B4C66; background: var(--panel2) !important; }
-.sd-btn.small { min-height: 36px; font-size: 13.5px !important; padding: 0 14px !important; }
+.sd-btn.small { min-height: 32px; font-size: 12.5px !important; padding: 0 14px !important; }
 .sd-btn.disabled, .sd-btn[disabled] { opacity: .4 !important; }
 
 /* level cards */
-.sd-level { padding: 18px 18px 16px; cursor: pointer; transition: border-color .15s, transform .15s, background .15s; }
+.sd-level { padding: 14px 15px 13px; cursor: pointer; transition: border-color .15s, transform .15s, background .15s; }
 .sd-level:hover { border-color: rgba(245,165,36,.65); background: #131C29; transform: translateY(-2px); }
-.sd-level-name { font-family: 'Space Grotesk', sans-serif; font-weight: 600; font-size: 20px; color: var(--text); margin: 6px 0 6px; }
-.sd-level-lesson { font-size: 13.5px; line-height: 1.45; color: var(--dim); }
+.sd-level-name { font-family: 'Space Grotesk', sans-serif; font-weight: 600; font-size: 17px; color: var(--text); margin: 4px 0 4px; }
+.sd-level-lesson { font-size: 12.5px; line-height: 1.45; color: var(--dim); }
 .sd-level.lab { background: linear-gradient(135deg, rgba(245,165,36,.13), rgba(245,165,36,.03)); border-color: rgba(245,165,36,.4); }
 
 /* status card */
-.sd-status { border-radius: 14px; padding: 18px 20px; border: 1px solid var(--line); background: var(--panel); }
+.sd-status { border-radius: 14px; padding: 15px 17px; border: 1px solid var(--line); background: var(--panel); }
 .sd-status.good { background: rgba(52,211,153,.08); border-color: rgba(52,211,153,.5); }
 .sd-status.bad  { background: rgba(248,113,113,.08); border-color: rgba(248,113,113,.5); }
 .sd-status.warn { background: rgba(245,165,36,.09); border-color: rgba(245,165,36,.55); }
-.sd-status-title { font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 21px; margin-bottom: 8px; }
-.sd-body { font-size: 14.5px; line-height: 1.55; color: #D3DBE6; }
+.sd-status-title { font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 18px; margin-bottom: 6px; }
+.sd-body { font-size: 13px; line-height: 1.5; color: #D3DBE6; }
 .sd-body b { color: var(--text); }
 
 /* rows and bars */
-.sd-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 5px 0; font-size: 14px; }
-.sd-row .v { font-family: 'JetBrains Mono', monospace; font-size: 13px; text-align: right; }
-.sd-bar { height: 8px; border-radius: 99px; background: #1C2635; overflow: hidden; margin: 6px 0 12px; }
+.sd-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 4px 0; font-size: 12.5px; }
+.sd-row .v { font-family: 'JetBrains Mono', monospace; font-size: 11.5px; text-align: right; }
+.sd-bar { height: 7px; border-radius: 99px; background: #1C2635; overflow: hidden; margin: 5px 0 10px; }
 .sd-bar > div { height: 100%; border-radius: 99px; transition: width .4s; }
 
 /* segmented toggle */
 .sd-seg { display: flex; gap: 4px; padding: 4px; border-radius: 11px; background: #0C121B; border: 1px solid var(--line); }
-.sd-seg .q-btn { flex: 1; white-space: nowrap; padding: 0 16px; border-radius: 8px !important; min-height: 40px; font-weight: 600; text-transform: none;
+.sd-seg .q-btn { flex: 1; white-space: nowrap; padding: 0 16px; border-radius: 8px !important; min-height: 34px; font-size: 13px; font-weight: 600; text-transform: none;
                  color: var(--dim) !important; background: transparent !important; }
 .sd-seg .q-btn.on { background: var(--panel2) !important; color: var(--text) !important; box-shadow: inset 0 0 0 1px var(--line2); }
 
 /* board legend */
-.sd-legend { display: flex; flex-wrap: wrap; gap: 8px 20px; font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--dim); }
+.sd-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--dim); }
 .sd-legend span { display: inline-flex; align-items: center; gap: 7px; }
 .sd-sw { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
 .sd-dot { width: 11px; height: 11px; border-radius: 99px; display: inline-block; }
@@ -129,10 +131,38 @@ def btn(text: str, on_click, kind: str = "ghost", extra: str = "") -> ui.button:
     return ui.button(text, on_click=on_click, color=None).props("flat no-caps").classes(f"sd-btn {kind} {extra}")
 
 
+HOOK_PS = [0.001, 0.002, 0.003, 0.004, 0.006, 0.008, 0.010]
+
+
+def hook_lab_data() -> dict:
+    """Logical error rate vs physical error rate, circuit-level noise, N-order vs Z-order (Monte Carlo)."""
+    curves = []
+    for d in (3, 5):
+        for s in ("N", "Z"):
+            curves.append({"distance": d, "schedule": s,
+                           "rate": [adv.logical_error_rate(d, s, p, shots=20000) for p in HOOK_PS]})
+    return {"ps": HOOK_PS, "curves": curves, "shots": 20000,
+            "eff": {f"{d}{s}": adv.effective_distance(d, s) for d in (3, 5) for s in "NZ"}}
+
+
+_hook_cache: dict = {}
+
+
+def hook_lab_cached() -> dict:
+    if "data" not in _hook_cache:
+        _hook_cache["data"] = hook_lab_data()
+    return _hook_cache["data"]
+
+
 def _warm_lab_cache() -> None:
-    """Compute both Threshold Lab charts once in the background, so the lab opens instantly."""
+    """Compute the Threshold Lab charts and the Adversary circuits once in the background."""
+    for d in (3, 5):
+        for s in ("N", "Z"):
+            adv.model(d, s)
+            adv.effective_distance(d, s)
     for preset in (LAB_BITFLIP, LAB_MIXED):
         game.threshold(**preset)
+    hook_lab_cached()
 
 
 app.on_startup(lambda: threading.Thread(target=_warm_lab_cache, daemon=True).start())
@@ -165,9 +195,11 @@ class GameView:
             self.menu = ui.column().classes("w-full gap-6")
             self.game_screen = ui.column().classes("w-full gap-5")
             self.lab = ui.column().classes("w-full gap-5")
+            self.adv_screen = ui.column().classes("w-full gap-5")
         self.build_menu()
         self.build_game_screen()
         self.build_lab()
+        self.adversary = AdversaryView(self, self.adv_screen)
         self.show("menu")
 
     # =====================================================================
@@ -177,10 +209,13 @@ class GameView:
         self.menu.set_visibility(name == "menu")
         self.game_screen.set_visibility(name == "game")
         self.lab.set_visibility(name == "lab")
+        self.adv_screen.set_visibility(name == "adv")
         self.back_btn.set_visibility(name != "menu")
+        if name == "adv":
+            self.adversary.refresh_topbar()
         if name == "menu":
             self.round_active = False
-            self.set_topbar("Surface-code decoding game · Qiskit Fall Fest 2026", self.rival_pill())
+            self.set_topbar("Surface-code decoding game", self.rival_pill())
         elif name == "lab":
             self.set_topbar("Threshold Lab · d = 3, 5, 7 · thousands of simulated rounds",
                             '<span class="sd-pill">MWPM · PyMatching</span>')
@@ -210,11 +245,11 @@ class GameView:
         with self.menu:
             with ui.column().classes("gap-2"):
                 ui.html('<div class="sd-kicker">QUANTUM ERROR CORRECTION · ROTATED SURFACE CODE</div>', sanitize=False)
-                ui.html('<div class="sd-display" style="font-size:46px;font-weight:700;line-height:1.08;'
+                ui.html('<div class="sd-display" style="font-size:36px;font-weight:700;line-height:1.08;'
                         'color:#E6EDF6">Read the syndrome. <span style="color:#F5A524">Beat the decoder.</span></div>',
                         sanitize=False)
                 ui.label("Noise flips hidden qubits. You only see which checks light up. Find the errors before a "
-                         "real Minimum-Weight Perfect Matching decoder does.").classes("sd-dim text-[16px] max-w-[760px]")
+                         "real Minimum-Weight Perfect Matching decoder does.").classes("sd-dim text-[14px] max-w-[700px]")
 
             with ui.row().classes("w-full gap-6 items-start flex-col lg:flex-row lg:flex-nowrap"):
                 with ui.element("div").classes("w-full grid grid-cols-1 md:grid-cols-2 gap-4"):
@@ -227,9 +262,21 @@ class GameView:
                                 '<div class="sd-level-lesson">Does a bigger code always protect better? '
                                 'Thousands of simulated rounds answer it, and basic vs smart decoder.</div>',
                                 sanitize=False)
+                    with ui.element("div").classes("sd-card sd-level lab md:col-span-2") \
+                            .on("click", lambda: self.show("adv")):
+                        ui.html('<div class="flex items-center justify-between"><span class="sd-kicker">'
+                                'NEW MODE · ADVERSARY</span><span class="flex gap-1"><span class="sd-chip" '
+                                'style="color:#F5A524">circuit-level noise</span><span class="sd-chip" '
+                                'style="color:#F5A524">hook errors</span><span class="sd-chip" style="color:#F5A524">'
+                                '3 decoders</span></span></div>'
+                                '<div class="sd-level-name" style="font-size:20px">Play as the noise</div>'
+                                '<div class="sd-level-lesson">Here you attack: '
+                                'drop faults into the syndrome circuit and flip the logical qubit as cheaply as '
+                                'possible, against an Architect who picks the CNOT order and the decoder.</div>',
+                                sanitize=False)
 
-                with ui.column().classes("w-full lg:w-[380px] lg:shrink-0 gap-4"):
-                    with ui.column().classes("sd-card p-5 gap-3 w-full"):
+                with ui.column().classes("w-full lg:w-[340px] lg:shrink-0 gap-3"):
+                    with ui.column().classes("sd-card p-4 gap-3 w-full"):
                         ui.label("Opponent").classes("sd-card-title")
                         with ui.element("div").classes("sd-seg w-full"):
                             self.seg_basic = ui.button("Basic MWPM", on_click=lambda: self.set_rival("basic"), color=None) \
@@ -238,10 +285,10 @@ class GameView:
                                 .props("flat no-caps")
                         self.rival_desc = ui.html("", sanitize=False).classes("sd-body sd-dim")
                         self.refresh_rival()
-                    with ui.column().classes("sd-card p-5 gap-2 w-full"):
+                    with ui.column().classes("sd-card p-4 gap-2 w-full"):
                         ui.label("How a round works").classes("sd-card-title")
                         ui.html(self.steps_html(), sanitize=False)
-                    with ui.column().classes("sd-card p-5 gap-1 w-full"):
+                    with ui.column().classes("sd-card p-4 gap-1 w-full"):
                         ui.label("Under the hood").classes("sd-card-title")
                         ui.html('<div class="sd-row"><span>Syndrome</span><span class="v" style="color:#F5A524">'
                                 'Qiskit · Aer circuit</span></div>'
@@ -299,21 +346,21 @@ class GameView:
         with self.game_screen:
             with ui.row().classes("w-full gap-5 items-stretch flex-col lg:flex-row lg:flex-nowrap"):
                 # board card
-                with ui.column().classes("sd-card w-full p-5 gap-3 min-w-0"):
+                with ui.column().classes("sd-card w-full p-4 gap-3 min-w-0"):
                     with ui.row().classes("w-full items-center justify-between gap-3"):
                         self.board_title = ui.html("", sanitize=False)
                         self.board_meta = ui.label().classes("sd-mono sd-faint text-[12.5px]")
                     self.board_box = ui.column().classes("sd-board w-full items-center justify-center grow")
-                    self.live = ui.html("", sanitize=False).classes("sd-mono text-[13px] w-full text-center")
+                    self.live = ui.html("", sanitize=False).classes("sd-mono text-[12px] w-full text-center")
                     ui.html(self.legend_html(), sanitize=False).classes("w-full")
                 # side column
-                with ui.column().classes("w-full lg:w-[420px] lg:shrink-0 gap-4"):
+                with ui.column().classes("w-full lg:w-[370px] lg:shrink-0 gap-3"):
                     with ui.element("div").classes("sd-status w-full") as self.status_box:
                         self.side_title = ui.html("", sanitize=False).classes("sd-status-title")
                         self.side_body = ui.html("", sanitize=False).classes("sd-body")
-                    with ui.column().classes("sd-card p-5 gap-0 w-full"):
+                    with ui.column().classes("sd-card p-4 gap-0 w-full"):
                         self.score_html = ui.html("", sanitize=False).classes("w-full")
-                    with ui.column().classes("sd-card p-5 gap-0 w-full"):
+                    with ui.column().classes("sd-card p-4 gap-0 w-full"):
                         ui.label("This level").classes("sd-card-title")
                         self.setup_html = ui.html("", sanitize=False).classes("w-full")
                     with ui.row().classes("w-full gap-3 no-wrap mt-auto"):
@@ -360,7 +407,7 @@ class GameView:
                 if self.revealed else '<span class="sd-mono sd-faint">–</span>')
         self.score_html.content = (
             '<div class="flex items-baseline justify-between"><span class="sd-card-title" style="margin:0">Scoreboard'
-            f'</span><span class="sd-display" style="font-size:26px;font-weight:700">{self.score}'
+            f'</span><span class="sd-display" style="font-size:22px;font-weight:700">{self.score}'
             '<span class="sd-dim" style="font-size:13px;font-weight:500"> pts</span></span></div>'
             + bar("You", self.player_saves, AMBER) + bar(self.rival, self.decoder_saves, CYAN)
             + f'<div class="sd-row" style="padding-top:0"><span class="sd-dim">This round</span>{gain}</div>')
@@ -448,7 +495,7 @@ class GameView:
             with self.board_box:
                 self.img = ui.interactive_image(size=board.size(self.code), content=svg, sanitize=False,
                                                 on_mouse=self.on_board_mouse, events=["mousedown"]) \
-                    .classes("w-full").style(f"max-width:{max(560, 120 * self.code.distance + 140)}px")
+                    .classes("w-full").style(f"max-width:{max(470, 100 * self.code.distance + 120)}px")
                 self.img.on("contextmenu.prevent", lambda: None)
             self.img_distance = self.code.distance
         else:
@@ -457,7 +504,7 @@ class GameView:
         n_z = sum(kinds[i] == "Z" for i in lit)
         n_x = len(lit) - n_z
         self.board_title.content = (
-            f'<span class="sd-display" style="font-size:19px;font-weight:600">Syndrome · round {self.round_no}</span>'
+            f'<span class="sd-display" style="font-size:16px;font-weight:600">Syndrome · round {self.round_no}</span>'
             f'<span class="sd-mono sd-dim" style="font-size:13px;margin-left:12px">'
             f'{c(board.Z_ON, f"{n_z} amber")} · {c(board.X_ON, f"{n_x} blue")} lit</span>')
         if self.round_active:
@@ -619,6 +666,14 @@ class GameView:
             return
         if e.key.escape:
             self.show("menu")
+        elif self.adv_screen.visible:
+            if e.key.backspace:
+                self.adversary.undo()
+            elif e.key.enter:
+                if self.adversary.result is None:
+                    await self.adversary.submit()
+                else:
+                    self.adversary.next_round()
         elif e.key.enter or e.key.space:
             if self.round_active:
                 await self.submit()
@@ -634,19 +689,22 @@ class GameView:
         with self.lab:
             with ui.column().classes("gap-2"):
                 ui.html('<div class="sd-kicker">THRESHOLD LAB</div>', sanitize=False)
-                self.lab_subtitle = ui.label().classes("sd-display text-[30px] font-bold leading-tight") \
+                self.lab_subtitle = ui.label().classes("sd-display text-[24px] font-bold leading-tight") \
                     .style("color:#E6EDF6")
             with ui.row().classes("w-full gap-5 items-stretch flex-col lg:flex-row lg:flex-nowrap"):
-                with ui.column().classes("sd-card w-full p-5 gap-2 min-w-0"):
+                with ui.column().classes("sd-card w-full p-4 gap-2 min-w-0"):
                     with ui.row().classes("w-full items-center justify-between gap-3"):
-                        ui.label("Logical error rate vs physical error rate").classes("sd-display text-[18px] font-semibold")
+                        ui.label("Logical error rate vs physical error rate").classes("sd-display text-[16px] font-semibold")
                         with ui.element("div").classes("sd-seg"):
                             self.lab_seg_a = ui.button("Bit-flip", on_click=lambda: self.open_lab(False), color=None) \
                                 .props("flat no-caps").classes("px-4")
                             self.lab_seg_b = ui.button("Basic vs Smart", on_click=lambda: self.open_lab(True), color=None) \
                                 .props("flat no-caps").classes("px-4")
-                    self.chart = ui.echart(self.empty_chart()).classes("w-full h-[540px]")
-                with ui.column().classes("sd-card w-full lg:w-[420px] lg:shrink-0 p-5"):
+                            self.lab_seg_c = ui.button("Hook: N vs Z", on_click=self.open_hook_lab, color=None) \
+                                .props("flat no-caps").classes("px-4")
+                    self.chart_box = ui.element("div").classes("w-full")
+                    self.set_chart(self.empty_chart())
+                with ui.column().classes("sd-card w-full lg:w-[370px] lg:shrink-0 p-4"):
                     ui.label("What it shows").classes("sd-card-title")
                     self.lab_info = ui.html("", sanitize=False).classes("sd-body")
 
@@ -678,6 +736,7 @@ class GameView:
         self.show("lab")
         self.lab_seg_a.classes(add="" if mixed else "on", remove="on" if mixed else "")
         self.lab_seg_b.classes(add="on" if mixed else "", remove="" if mixed else "on")
+        self.lab_seg_c.classes(remove="on")
         self.lab_subtitle.text = ("Mixed X/Y/Z noise: does linking amber and blue alarms beat the basic decoder?"
                                   if mixed else "Does a bigger surface code always protect better?")
         self.lab_info.content = '<span class="sd-dim">Simulating thousands of rounds for each code size…</span>'
@@ -686,6 +745,59 @@ class GameView:
         if self.lab_mixed != mixed:
             return  # the player switched views while this was computing
         self.draw_chart(r, mixed)
+
+    def set_chart(self, opts: dict) -> None:
+        """A fresh chart each time, so no line style leaks from the previous chart."""
+        self.chart_box.clear()
+        with self.chart_box:
+            self.chart = ui.echart(opts).classes("w-full h-[450px]")
+
+    async def open_hook_lab(self) -> None:
+        self.lab_mixed = "hook"
+        self.show("lab")
+        self.lab_seg_a.classes(remove="on")
+        self.lab_seg_b.classes(remove="on")
+        self.lab_seg_c.classes(add="on")
+        self.lab_subtitle.text = "Circuit-level noise: does the CNOT order matter?"
+        self.lab_info.content = '<span class="sd-dim">Sampling thousands of noisy circuits…</span>'
+        r = await run.io_bound(hook_lab_cached)
+        if self.lab_mixed != "hook":
+            return
+        opts = self.empty_chart()
+        opts["xAxis"].update({"max": 0.0105, "name": "physical error rate per location (p)",
+                              "axisLabel": {"color": DIM, ":formatter": "v => (v * 100).toFixed(1) + '%'",
+                                            "fontFamily": "'JetBrains Mono', monospace"}})
+        opts["yAxis"].update({"type": "log", "min": 0.0001, "max": 0.1, "name": "logical error rate (log scale)",
+                              "axisLabel": {"color": DIM, "fontFamily": "'JetBrains Mono', monospace",
+                                            ":formatter": "v => +(v * 100).toPrecision(1) + '%'"}})
+        opts["tooltip"][":valueFormatter"] = "v => (v * 100).toFixed(2) + '%'"
+        series = []
+        for cv in r["curves"]:
+            d, s = cv["distance"], cv["schedule"]
+            series.append({
+                "name": f"d = {d} · {s}-order", "type": "line",
+                "data": [[p, max(v, 1e-4)] for p, v in zip(r["ps"], cv["rate"])], "symbolSize": 7,
+                "itemStyle": {"color": DIST_COLOR[3] if d == 3 else DIST_COLOR[7]},
+                "lineStyle": {"width": 3.5 if s == "Z" else 2, "type": "solid" if s == "Z" else "dashed"},
+            })
+        opts["series"] = series
+        self.set_chart(opts)
+        e = r["eff"]
+        i = r["ps"].index(0.004)
+        n5 = next(cv for cv in r["curves"] if cv["distance"] == 5 and cv["schedule"] == "N")["rate"][i]
+        z5 = next(cv for cv in r["curves"] if cv["distance"] == 5 and cv["schedule"] == "Z")["rate"][i]
+        ratio = n5 / z5 if z5 else float("inf")
+        self.lab_info.content = (
+            f'<div class="sd-display" style="font-size:28px;font-weight:700;color:{AMBER}">{ratio:.0f}× more</div>'
+            f'<div class="sd-dim" style="margin-bottom:14px">logical failures with N-order, d = 5, p = 0.4%</div>'
+            "<b>Dashed</b> = N-order (hooks run along the logical column). <b>Solid</b> = Z-order.<br><br>"
+            f"Effective distance (fewest faults for a silent logical flip): d = 5 drops from "
+            f"<b>{e['5Z']}</b> to <b>{e['5N']}</b> with N-order, d = 3 from <b>{e['3Z']}</b> to <b>{e['3N']}</b>.<br><br>"
+            "One fault on a check's helper qubit, between its CNOTs, is copied onto two data qubits. "
+            "If those two sit in the same column, a single fault does the work of two. Same qubits, same "
+            "decoder: only the gate order changed.<br><br>"
+            f'<span class="sd-mono sd-faint" style="font-size:12px">{r["shots"]:,} sampled circuits per point · '
+            "d rounds of syndrome measurement · MWPM on the circuit's error model</span>")
 
     def draw_chart(self, r: dict, mixed: bool) -> None:
         ps = r["physical_error_rate"]
@@ -717,7 +829,7 @@ class GameView:
                                   "fontFamily": "'JetBrains Mono', monospace"},
                         "data": [{"xAxis": pc}],
                     }
-                    info = (f'<div class="sd-display" style="font-size:34px;font-weight:700;color:{AMBER}">'
+                    info = (f'<div class="sd-display" style="font-size:28px;font-weight:700;color:{AMBER}">'
                             f'p ≈ {pc:.1%}</div><div class="sd-dim" style="margin-bottom:14px">where the curves cross: '
                             "the <b>threshold</b></div>")
                     break
@@ -734,7 +846,7 @@ class GameView:
             k = min(range(len(ps)), key=lambda i: abs(ps[i] - 0.10))
             b, s = basic["logical_error_rate"][k], smart["logical_error_rate"][k]
             gain = 1 - s / b if b else 0
-            info = (f'<div class="sd-display" style="font-size:34px;font-weight:700;color:{GOOD}">{gain:.0%} fewer'
+            info = (f'<div class="sd-display" style="font-size:28px;font-weight:700;color:{GOOD}">{gain:.0%} fewer'
                     f'</div><div class="sd-dim" style="margin-bottom:14px">failures for the smart decoder at '
                     f"p = {ps[k]:.0%}, d = {d_max}</div>"
                     "<b>Solid lines</b> = smart (Y-aware) decoder. <b>Dashed lines</b> = basic decoder, on the same "
@@ -747,9 +859,7 @@ class GameView:
                     f'<span class="sd-mono sd-faint" style="font-size:12px">{r["shots"]:,} simulated rounds per point · '
                     "X/Y/Z noise · PyMatching</span>")
         opts["series"] = series
-        self.chart.options.clear()
-        self.chart.options.update(opts)
-        self.chart.update()
+        self.set_chart(opts)
         self.lab_info.content = info
 
 

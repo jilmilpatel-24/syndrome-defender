@@ -55,3 +55,6 @@ venv/
 
 # ---------- WebGL build (served by the backend; deployed to Hugging Face, not GitHub) ----------
 backend/webgl/
+
+# ---------- Adversary leaderboard (local scores) ----------
+backend/leaderboard.json
