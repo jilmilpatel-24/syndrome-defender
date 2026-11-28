@@ -74,3 +74,29 @@ def test_points_hints_never_go_negative_and_unlucky_call_scores():
     assert game.round_points(True, False, hints=2)["total"] == 50
     assert game.round_points(False, False, good_call=True)["total"] == 25
     assert game.round_points(True, False, good_call=True)["total"] == 100  # no consolation on a win
+
+
+# ---------------------------------------------------------------- Timed mode
+def test_every_level_has_a_five_letter_word_and_a_short_clock():
+    assert {lv["id"] for lv in game.LEVELS} == set(range(1, 9))
+    for lv in game.LEVELS:
+        assert len(lv["word"]) == 5 and lv["word"].isalpha() and lv["word"].isupper()
+        assert 4 <= lv["time_limit"] <= 7
+        hard = lv["distance"] == 5 or lv["mode"] == "depolarizing" or lv.get("close_call")
+        if hard:  # 25 qubits to scan, Y needs 3 clicks, or two stories to compare
+            assert lv["time_limit"] == 7
+        else:
+            assert lv["time_limit"] in (4, 5)
+
+
+def test_timed_points_pay_for_seconds_left_instead_of_speed_bonus():
+    p = game.round_points(True, False, time_left=2.9, streak=1)
+    assert dict(p["parts"]) == {"Qubit saved": 100, "Time left 2 s": 20}
+    assert game.round_points(True, False, time_left=0.4)["total"] == 100
+
+
+def test_running_out_of_time_costs_points():
+    p = game.round_points(False, False, time_left=0.0, timed_out=True)
+    assert p["total"] == -game.TIMEOUT_PENALTY
+    # a save that happens to land on the buzzer is still a save, no penalty
+    assert game.round_points(True, False, time_left=0.0, timed_out=True)["total"] == 100

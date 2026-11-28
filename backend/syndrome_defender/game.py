@@ -14,42 +14,42 @@ from .surface_code import SurfaceCode, build
 
 LEVELS: list[dict] = [
     {
-        "id": 1, "name": "First Flip", "distance": 3, "mode": "bitflip", "p": 0.05,
+        "id": 1, "word": "QUBIT", "time_limit": 4, "name": "First Flip", "distance": 3, "mode": "bitflip", "p": 0.05,
         "measurement_error": 0.0,
         "lesson": "A bit-flip (X) error lights up the Z-checks next to it. Find the flipped qubit.",
     },
     {
-        "id": 2, "name": "Busy Board", "distance": 3, "mode": "bitflip", "p": 0.12,
+        "id": 2, "word": "NOISE", "time_limit": 5, "name": "Busy Board", "distance": 3, "mode": "bitflip", "p": 0.12,
         "measurement_error": 0.0,
         "lesson": "Two errors next to each other can cancel a check. The syndrome is a clue, not an answer.",
     },
     {
-        "id": 3, "name": "Phase Shift", "distance": 3, "mode": "phaseflip", "p": 0.08,
+        "id": 3, "word": "PHASE", "time_limit": 4, "name": "Phase Shift", "distance": 3, "mode": "phaseflip", "p": 0.08,
         "measurement_error": 0.0,
         "lesson": "Phase-flip (Z) errors are seen by the other kind of check: the X-checks.",
     },
     {
-        "id": 4, "name": "Full Storm", "distance": 3, "mode": "depolarizing", "p": 0.10,
+        "id": 4, "word": "PAULI", "time_limit": 7, "name": "Full Storm", "distance": 3, "mode": "depolarizing", "p": 0.10,
         "measurement_error": 0.0,
         "lesson": "Real noise mixes X, Y and Z. A Y error lights up both kinds of checks.",
     },
     {
-        "id": 5, "name": "Bigger Shield", "distance": 5, "mode": "bitflip", "p": 0.05,
+        "id": 5, "word": "CODES", "time_limit": 7, "name": "Bigger Shield", "distance": 5, "mode": "bitflip", "p": 0.05,
         "measurement_error": 0.0,
         "lesson": "A distance-5 code needs 3 errors in a row to fail. More qubits, more protection.",
     },
     {
-        "id": 6, "name": "Above Threshold", "distance": 5, "mode": "bitflip", "p": 0.16,
+        "id": 6, "word": "ERROR", "time_limit": 7, "name": "Above Threshold", "distance": 5, "mode": "bitflip", "p": 0.16,
         "measurement_error": 0.0,
         "lesson": "When noise is too high, a bigger code makes things WORSE. That's the threshold.",
     },
     {
-        "id": 7, "name": "Lying Sensors", "distance": 3, "mode": "bitflip", "p": 0.06,
+        "id": 7, "word": "CHECK", "time_limit": 5, "name": "Lying Sensors", "distance": 3, "mode": "bitflip", "p": 0.06,
         "measurement_error": 0.05,
         "lesson": "Measurements can be wrong too. A lit check might be a false alarm.",
     },
     {
-        "id": 8, "name": "Close Call", "distance": 3, "mode": "bitflip", "p": 0.10,
+        "id": 8, "word": "GUESS", "time_limit": 7, "name": "Close Call", "distance": 3, "mode": "bitflip", "p": 0.10,
         "measurement_error": 0.0, "close_call": True,
         "lesson": "Two different stories explain the same alarms, and only one saves the qubit. "
                   "Count the flips: the story with fewer is usually the true one.",
@@ -279,16 +279,22 @@ def hint(round_id: str) -> dict:
 
 
 HINT_COST = 25
+TIMEOUT_PENALTY = 25      # Timed mode: running out of time without saving the qubit
+TIME_LEFT_BONUS = 10      # Timed mode: per whole second left on the clock when you save it
+WORD_BONUS = 100          # Timed mode: every letter of the level's word protected
 SPEED_BONUS = ((8.0, 30), (15.0, 15))   # (seconds, bonus) for a save made within that time
 STREAK_STEP, STREAK_MAX = 10, 40
 
 
 def round_points(saved: bool, beat: bool, y_caught: int = 0, seconds: float | None = None,
-                 streak: int = 0, hints: int = 0, good_call: bool = False) -> dict:
+                 streak: int = 0, hints: int = 0, good_call: bool = False,
+                 time_left: float | None = None, timed_out: bool = False) -> dict:
     """Points for one round, as a breakdown the game can show.
 
     streak = consecutive saves INCLUDING this one. A lost round that was still the most likely choice
     (good_call) earns a small consolation: the player decided well and the noise was unlucky.
+    Timed mode passes time_left (seconds on the countdown) instead of seconds: whole seconds left pay
+    TIME_LEFT_BONUS each, and a round lost because the clock ran out costs TIMEOUT_PENALTY.
     """
     parts: list[tuple[str, int]] = []
     if saved:
@@ -297,7 +303,9 @@ def round_points(saved: bool, beat: bool, y_caught: int = 0, seconds: float | No
         parts.append(("Beat the decoder", 50))
     if y_caught:
         parts.append(("Y Hunter", 25 * y_caught))
-    if saved and seconds is not None:
+    if saved and time_left is not None and int(time_left) > 0:
+        parts.append((f"Time left {int(time_left)} s", TIME_LEFT_BONUS * int(time_left)))
+    if saved and seconds is not None and time_left is None:
         for limit, bonus in SPEED_BONUS:
             if seconds <= limit:
                 parts.append((f"Fast (under {limit:.0f} s)", bonus))
@@ -310,7 +318,11 @@ def round_points(saved: bool, beat: bool, y_caught: int = 0, seconds: float | No
     penalty = min(HINT_COST * hints, gross)
     if hints:
         parts.append((f"Hints used ×{hints}", -penalty))
-    return {"total": gross - penalty, "parts": parts}
+    total = gross - penalty
+    if timed_out and not saved:
+        parts.append(("Time's up", -TIMEOUT_PENALTY))
+        total -= TIMEOUT_PENALTY
+    return {"total": total, "parts": parts}
 
 
 @lru_cache(maxsize=64)

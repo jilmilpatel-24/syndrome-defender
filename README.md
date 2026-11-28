@@ -59,6 +59,11 @@ Run the tests with `pytest` (inside `backend/`).
 - **Level 8, Close Call:** every round has exactly two stories that explain the alarms, one flip apart, and
   only one saves the qubit. Count carefully: the shorter story is right about 80% of the time.
 - **Your record vs the decoder** on the menu: rounds, saves, who beat whom, right calls, best streak.
+- **Timed mode** (menu → *Mode*): every level hides a 5-letter word (QUBIT, NOISE, PHASE, PAULI, CODES, ERROR,
+  CHECK, GUESS), one letter per round, with a big 4 → 3 → 2 → 1 countdown: **4–5 s** on easy levels, **7 s** on
+  hard ones (Y errors, 5×5 boards, Close Call). Save the qubit in time and the letter appears; lose it or run out
+  of time and it's corrupted (`#`, −25). Seconds left pay +10 each, the whole word +100, and rounds move on by
+  themselves. *Relaxed* mode keeps the untimed game.
 
 ## Adversary mode: play as the noise
 In **Adversary** you attack: drop faults into the syndrome-measurement
