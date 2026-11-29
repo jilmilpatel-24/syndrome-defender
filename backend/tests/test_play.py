@@ -36,3 +36,11 @@ def test_render_reveal_adds_ring_and_badge():
     truth[4] = "Y"
     svg = board.render(code, set(), {}, reveal_truth=truth, reveal_decoder={4: "Y"})
     assert svg.count("<circle") == 9 + 1 + 1  # qubits + truth ring + decoder badge
+
+
+def test_render_marks_lying_sensors():
+    code = build(3)
+    svg = board.render(code, lit={1}, marks={}, liars={0: "fake", 1: "missed"})
+    assert svg.count('class="liar"') == 2
+    assert "FAKE" in svg and "MISSED" in svg
+    assert 'class="liar"' not in board.render(code, lit={1}, marks={})

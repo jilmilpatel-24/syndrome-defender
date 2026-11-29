@@ -11,6 +11,7 @@ this file only draws things and reacts to clicks.
 
 from __future__ import annotations
 
+import math
 import threading
 import time
 
@@ -126,6 +127,25 @@ body { color: var(--text); font-family: 'Inter', 'Segoe UI', system-ui, sans-ser
                  color: var(--dim) !important; background: transparent !important; }
 .sd-seg .q-btn.on { background: var(--panel2) !important; color: var(--text) !important; box-shadow: inset 0 0 0 1px var(--line2); }
 
+/* Timed mode: the hidden word */
+.sd-word { display: flex; gap: 8px; justify-content: center; }
+.sd-word span { width: 40px; height: 48px; display: inline-flex; align-items: center; justify-content: center;
+                border-radius: 10px; border: 1px solid var(--line2); background: #0C121B;
+                font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 24px; color: var(--faint); }
+.sd-word span.ok  { color: #34D399; border-color: rgba(52,211,153,.6); background: rgba(52,211,153,.08); }
+.sd-word span.bad { color: #F87171; border-color: rgba(248,113,113,.6); background: rgba(248,113,113,.08);
+                    animation: sd-glitch .5s steps(2) 2; }
+.sd-word span.cur { color: var(--amber); border-color: rgba(245,165,36,.8); box-shadow: 0 0 12px rgba(245,165,36,.25); }
+@keyframes sd-glitch { 0% { transform: translateX(-2px); } 50% { transform: translateX(2px); } 100% { transform: none; } }
+.sd-timer { position: relative; width: 92px; height: 92px; flex-shrink: 0; }
+.sd-timer svg { position: absolute; inset: 0; }
+.sd-timer .n { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center;
+               justify-content: center; font-family: 'Space Grotesk', sans-serif; font-weight: 700;
+               font-size: 40px; line-height: 1; }
+.sd-timer .n small { font-family: 'JetBrains Mono', monospace; font-size: 10px; font-weight: 500;
+                     letter-spacing: .08em; color: var(--dim); margin-top: 3px; }
+.sd-timer.danger { filter: drop-shadow(0 0 10px rgba(248,113,113,.65)); }
+
 /* board legend */
 .sd-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--dim); }
 .sd-legend span { display: inline-flex; align-items: center; gap: 7px; }
@@ -204,6 +224,93 @@ def _warm_lab_cache() -> None:
 app.on_startup(lambda: threading.Thread(target=_warm_lab_cache, daemon=True).start())
 
 
+def _mini(code, lit, marks=None, truth=None, caption: str = "") -> str:
+    """A small, non-clickable board picture for the tutorial."""
+    w, h = board.size(code)
+    inner = board.render(code, set(lit), marks or {}, truth)
+    cap = (f'<div class="sd-mono sd-dim" style="font-size:11px;text-align:center;margin-top:4px">{caption}</div>'
+           if caption else "")
+    return (f'<div><svg viewBox="0 0 {w} {h}" width="210" height="210" xmlns="http://www.w3.org/2000/svg" '
+            f'style="background:#0C121B;border-radius:12px">{inner}</svg>{cap}</div>')
+
+
+def tutorial_pages() -> list[tuple[str, str, str, str]]:
+    """(kicker, title, text, picture) for each page of the 60-second tutorial."""
+    import numpy as np
+
+    code = build(3)
+    n = code.num_data
+    zero = np.zeros(n, dtype=np.uint8)
+
+    def xs(*qs):
+        v = zero.copy()
+        v[list(qs)] = 1
+        return v
+
+    def lit_x(*qs):
+        return code.lit_checks(xs(*qs), zero)
+
+    def truth(**labels):
+        t = ["I"] * n
+        for q, lab in labels.items():
+            t[int(q[1:])] = lab
+        return t
+
+    centre = 4
+    edge = next(q for q in range(n) if len(lit_x(q)) == 1)
+    pair = next((a, b) for a in range(n) for b in range(a + 1, n)
+                if 0 < len(lit_x(a, b)) < len(lit_x(a)) + len(lit_x(b)))
+    y_lit = code.lit_checks(xs(centre), xs(centre))
+    swatch_a = f'<b style="color:{board.Z_ON}">amber</b>'
+    swatch_b = f'<b style="color:{board.X_ON}">blue</b>'
+    return [
+        ("1 / 6 · THE BOARD", "Hidden qubits, glowing checks",
+         "The circles are <b>qubits</b>. Noise secretly flips some of them. You can't look at a qubit (that "
+         f"would destroy the quantum data), but the coloured tiles are <b>checks</b> that you can read.<br><br>"
+         f"Here noise flipped the middle qubit (red ring), so the two {swatch_a} checks touching it light up. "
+         "<b>In the game the red ring stays hidden</b> until you submit.",
+         _mini(code, lit_x(centre), truth=truth(**{f"q{centre}": "X"}), caption="one flip → two alarms")),
+        ("2 / 6 · RULE ONE", "An error lights the checks around it",
+         "A flipped qubit lights every check of the matching colour that touches it. In the middle that's "
+         "<b>two</b> checks.<br><br>On the <b>edge</b> a qubit may touch only <b>one</b>. So a single lit check "
+         "on its own usually means: an error between that check and the edge of the board.",
+         _mini(code, lit_x(edge), truth=truth(**{f"q{edge}": "X"}), caption="edge flip → one alarm")),
+        ("3 / 6 · RULE TWO", "Two errors can hide each other",
+         "Two flips on the same check <b>cancel out</b>: that check stays dark. So the lit checks show where "
+         "chains of errors <b>end</b>, not every qubit that broke.<br><br>That's why you can never be 100% sure. "
+         "You're a detective with partial clues.",
+         _mini(code, lit_x(*pair), truth=truth(**{f"q{pair[0]}": "X", f"q{pair[1]}": "X"}),
+               caption="two flips → the shared check stays dark")),
+        ("4 / 6 · THE STRATEGY", "Guess the story with the fewest errors",
+         "Many stories explain the same alarms. Errors are rare, so the story with the <b>fewest flips</b> is "
+         "by far the most likely (at 12% noise, 1 flip is about 50× more likely than 3).<br><br>"
+         "<b>Click</b> a qubit to mark a fix. When your marks explain every alarm, the checks go dark. Then "
+         "<b>Submit</b> (Space).<br><br>A fix on a different qubit can still win: what matters is that the "
+         "data doesn't flip, not that you hit the exact qubit.",
+         _mini(code, lit_x(centre), caption="the alarms")
+         + _mini(code, [], marks={centre: "X"}, caption="your mark → all dark")),
+        ("5 / 6 · COLOURS", "Amber sees X, blue sees Z, both means Y",
+         f"{swatch_a} checks catch <b>bit-flips (X)</b>. {swatch_b} checks catch <b>phase-flips (Z)</b>.<br><br>"
+         "A <b>Y</b> error is both at once, so it lights <b>both colours</b> around one qubit. Click a qubit "
+         "repeatedly to cycle X → Z → Y. Spotting Y errors earns <b>+25</b> each, and the basic decoder can't "
+         "connect the two colours, so it's how you beat it.",
+         _mini(code, y_lit, truth=truth(**{f"q{centre}": "Y"}), caption="a Y error lights both colours")),
+        ("6 / 6 · SCORING", "Fast, in a row, without help",
+         '<div class="sd-row"><span>Qubit saved</span><span class="v">+100</span></div>'
+         '<div class="sd-row"><span>You saved it and the decoder didn\'t</span><span class="v">+50</span></div>'
+         '<div class="sd-row"><span>Each Y error you mark as Y</span><span class="v">+25</span></div>'
+         '<div class="sd-row"><span>Save in under 8 s / 15 s</span><span class="v">+30 / +15</span></div>'
+         '<div class="sd-row"><span>Streak: each save in a row</span><span class="v">+10 (up to +40)</span></div>'
+         '<div class="sd-row"><span>Lost, but you picked the most likely story</span><span class="v">+25</span></div>'
+         '<div class="sd-row"><span>Each hint</span><span class="v">−25</span></div>'
+         '<div class="sd-row"><span>Timed mode: each second left · time\'s up · whole word</span>'
+         '<span class="v">+10 · −25 · +100</span></div>'
+         '<br><span class="sd-dim">Keys: <b>Space</b> submit · <b>C</b> clear · <b>H</b> hint · <b>Esc</b> levels. '
+         "Start with Level 1, and try <b>Close Call</b> once you know the rules.</span>",
+         ""),
+    ]
+
+
 class GameView:
     """One player's game (each browser tab gets its own)."""
 
@@ -224,6 +331,26 @@ class GameView:
         self.history: list[dict] = []        # finished rounds of this level, for review
         self.viewing: int | None = None      # round number being reviewed (None = the current round)
         self.saved_active = False
+        # timer, streaks, hints
+        self.streak = self.best_streak = 0
+        self.round_t0: float | None = None
+        self.paused_at: float | None = None
+        self.round_secs: float | None = None
+        self.hints_used = 0
+        self.hint_rings: dict[int, str] = {}
+        self.hint_lines: list[str] = []
+        self.hint_data: dict | None = None
+        self.good_calls = 0
+        # your record against the decoder, across every level played in this tab
+        self.record = {"rounds": 0, "you": 0, "dec": 0, "beat": 0, "lost_to": 0, "good_calls": 0, "best_streak": 0}
+        self.tut_page = 0
+        # Timed mode: a countdown per round and a hidden word, one letter per round
+        self.timed = self.timed_level = False
+        self.timed_out = False
+        self.letters: list[bool] = []          # per finished round: letter protected?
+        self.auto_token = 0                    # cancels a pending auto-advance
+        self.time_left: float | None = None
+        self.cleared_seen = False
 
         ui.add_head_html(FONTS)
         ui.add_css(PAGE_CSS)
@@ -239,7 +366,10 @@ class GameView:
         self.build_game_screen()
         self.build_lab()
         self.adversary = AdversaryView(self, self.adv_screen)
+        self.build_tutorial()
+        ui.timer(0.1, self.tick)
         self.show("menu")
+        self.open_tutorial()  # first visit: a 60-second tour before the first level
 
     # =====================================================================
     # Screens
@@ -255,6 +385,7 @@ class GameView:
             self.adversary.refresh_topbar()
         if name == "menu":
             self.round_active = False
+            self.refresh_record()
             self.set_topbar("Surface-code decoding game", self.rival_pill())
         elif name == "lab":
             self.set_topbar("Threshold Lab · d = 3, 5, 7 · thousands of simulated rounds",
@@ -334,6 +465,15 @@ class GameView:
 
                 with ui.column().classes("w-full lg:w-[340px] lg:shrink-0 gap-3"):
                     with ui.column().classes("sd-card p-4 gap-3 w-full"):
+                        ui.label("Mode").classes("sd-card-title")
+                        with ui.element("div").classes("sd-seg w-full"):
+                            self.seg_relaxed = ui.button("Relaxed", on_click=lambda: self.set_mode(False),
+                                                         color=None).props("flat no-caps")
+                            self.seg_timed = ui.button("Timed: decode the word", on_click=lambda: self.set_mode(True),
+                                                       color=None).props("flat no-caps")
+                        self.mode_desc = ui.html("", sanitize=False).classes("sd-body sd-dim")
+                        self.refresh_mode()
+                    with ui.column().classes("sd-card p-4 gap-3 w-full"):
                         ui.label("Opponent").classes("sd-card-title")
                         with ui.element("div").classes("sd-seg w-full"):
                             self.seg_basic = ui.button("Basic MWPM", on_click=lambda: self.set_rival("basic"), color=None) \
@@ -345,6 +485,10 @@ class GameView:
                     with ui.column().classes("sd-card p-4 gap-2 w-full"):
                         ui.label("How a round works").classes("sd-card-title")
                         ui.html(self.steps_html(), sanitize=False)
+                        btn("Open the 60-second tutorial", self.open_tutorial, "ghost", "small w-full")
+                    with ui.column().classes("sd-card p-4 gap-1 w-full"):
+                        ui.label("Your record vs the decoder").classes("sd-card-title")
+                        self.record_html = ui.html("", sanitize=False).classes("w-full")
                     with ui.column().classes("sd-card p-4 gap-1 w-full"):
                         ui.label("Under the hood").classes("sd-card-title")
                         ui.html('<div class="sd-row"><span>Syndrome</span><span class="v" style="color:#F5A524">'
@@ -378,6 +522,20 @@ class GameView:
             for i, (t, d) in enumerate(steps, 1))
         return rows
 
+    def set_mode(self, timed: bool) -> None:
+        self.timed = timed
+        self.refresh_mode()
+
+    def refresh_mode(self) -> None:
+        t = self.timed
+        self.seg_relaxed.classes(add="" if t else "on", remove="on" if t else "")
+        self.seg_timed.classes(add="on" if t else "", remove="" if t else "on")
+        self.mode_desc.content = (
+            "Each level hides a 5-letter word, one letter per round. Beat the countdown "
+            "(<b>4–5 s</b> on easy levels, <b>7 s</b> on hard ones) and save the qubit to reveal the letter; lose it and the letter is "
+            f"{c(BAD, 'corrupted')}. Rounds move on by themselves." if t else
+            "No clock pressure: take your time, learn the rules, use hints.")
+
     def set_rival(self, opponent: str) -> None:
         self.opponent = opponent
         self.refresh_rival()
@@ -406,15 +564,27 @@ class GameView:
                 with ui.column().classes("sd-card w-full p-4 gap-3 min-w-0"):
                     with ui.row().classes("w-full items-center justify-between gap-3"):
                         self.board_title = ui.html("", sanitize=False)
-                        self.board_meta = ui.label().classes("sd-mono sd-faint text-[12.5px]")
+                        with ui.row().classes("items-center gap-3 no-wrap"):
+                            self.board_meta = ui.label().classes("sd-mono sd-faint text-[12.5px]")
+                            self.clock = ui.html("", sanitize=False).classes("sd-mono text-[13px]")
+                    with ui.row().classes("w-full gap-6 items-center justify-center no-wrap") as self.word_box:
+                        self.countdown = ui.html("", sanitize=False)
+                        self.word_html = ui.html("", sanitize=False)
                     self.board_box = ui.column().classes("sd-board w-full items-center justify-center grow")
                     self.live = ui.html("", sanitize=False).classes("sd-mono text-[12px] w-full text-center")
-                    ui.html(self.legend_html(), sanitize=False).classes("w-full")
+                    self.legend = ui.html(self.legend_html(), sanitize=False).classes("w-full")
                 # side column
                 with ui.column().classes("w-full lg:w-[370px] lg:shrink-0 gap-3"):
                     with ui.element("div").classes("sd-status w-full") as self.status_box:
                         self.side_title = ui.html("", sanitize=False).classes("sd-status-title")
                         self.side_body = ui.html("", sanitize=False).classes("sd-body")
+                    with ui.column().classes("sd-card p-4 gap-2 w-full"):
+                        with ui.row().classes("w-full items-center justify-between no-wrap"):
+                            ui.label("Stuck?").classes("sd-card-title").style("margin:0")
+                            with ui.row().classes("gap-2 no-wrap"):
+                                btn("Rules", self.open_tutorial, "ghost", "small")
+                                self.hint_btn = btn(f"Hint (−{game.HINT_COST})", self.use_hint, "ghost", "small")
+                        self.hint_text = ui.html("", sanitize=False).classes("sd-body w-full")
                     with ui.column().classes("sd-card p-4 gap-0 w-full"):
                         self.score_html = ui.html("", sanitize=False).classes("w-full")
                     with ui.column().classes("sd-card p-4 gap-0 w-full"):
@@ -431,7 +601,7 @@ class GameView:
         self.img_distance = 0
 
     @staticmethod
-    def legend_html() -> str:
+    def legend_html(liars: bool = False) -> str:
         return ('<div class="sd-legend" style="justify-content:center">'
                 f'<span><i class="sd-sw" style="background:{board.Z_LIT[0]};border:1px solid {board.Z_ON}"></i>'
                 'Z-check (sees X)</span>'
@@ -440,7 +610,9 @@ class GameView:
                 f'<span><i class="sd-dot" style="background:{board.MARK["X"]}"></i>your mark</span>'
                 f'<span><i class="sd-dot" style="border:2px dashed {board.TRUE_ERROR}"></i>real error</span>'
                 f'<span><i class="sd-dot" style="background:{board.DECODER}"></i>decoder fix</span>'
-                '</div>')
+                + (f'<span><i class="sd-sw" style="border:2px dashed {board.LIAR}"></i>sensor lied</span>'
+                   if liars else "")
+                + '</div>')
 
     def set_side(self, title: str, body: str, tone: str = "neutral") -> None:
         color = {"good": GOOD, "bad": BAD, "warn": WARN}.get(tone, "#E6EDF6")
@@ -454,7 +626,10 @@ class GameView:
         lv = self.level
         self.set_topbar(
             f"Level {lv['id']} · {lv['name']} · d = {lv['distance']} · {NOISE_SHORT[lv['mode']]}",
-            self.rival_pill() + f'<span class="sd-pill">Score {self.score}</span>')
+            self.rival_pill()
+            + (f'<span class="sd-pill amber">TIMED · {lv["time_limit"]} s</span>' if self.timed_level else "")
+            + f'<span class="sd-pill">Score {self.score}</span>'
+            + (f'<span class="sd-pill amber">Streak ×{self.streak}</span>' if self.streak >= 2 else ""))
         self.draw_round_nav()
 
         def bar(label, n, color):
@@ -462,14 +637,20 @@ class GameView:
                     f'<div class="sd-bar"><div style="width:{100 * n / ROUNDS_PER_LEVEL:.0f}%;background:{color}">'
                     '</div></div>')
 
-        gain = (f'<span class="sd-mono" style="color:{GOOD if self.last_gain else DIM}">+{self.last_gain}</span>'
+        gain = (f'<span class="sd-mono" style="color:{GOOD if self.last_gain > 0 else BAD if self.last_gain < 0 else DIM}">'
+                f'{self.last_gain:+d}</span>'
                 if self.revealed else '<span class="sd-mono sd-faint">–</span>')
         self.score_html.content = (
             '<div class="flex items-baseline justify-between"><span class="sd-card-title" style="margin:0">Scoreboard'
             f'</span><span class="sd-display" style="font-size:22px;font-weight:700">{self.score}'
             '<span class="sd-dim" style="font-size:13px;font-weight:500"> pts</span></span></div>'
             + bar("You", self.player_saves, AMBER) + bar(self.rival, self.decoder_saves, CYAN)
-            + f'<div class="sd-row" style="padding-top:0"><span class="sd-dim">This round</span>{gain}</div>')
+            + f'<div class="sd-row" style="padding-top:0"><span class="sd-dim">This round</span>{gain}</div>'
+            + f'<div class="sd-row"><span class="sd-dim">Streak</span><span class="v">'
+              f'{c(AMBER, f"×{self.streak}") if self.streak else "–"} · best ×{self.best_streak}</span></div>'
+            + (f'<div class="sd-row"><span class="sd-dim">Overall</span><span class="v">you beat it in '
+               f'{c(GOOD, str(self.record["beat"]))} of {self.record["rounds"]} rounds</span></div>'
+               if self.record["rounds"] else ""))
 
     def draw_round_nav(self) -> None:
         """Round chips: finished rounds can be reviewed, future rounds stay locked until this one is done."""
@@ -502,8 +683,11 @@ class GameView:
             return
         if self.viewing is None:
             self.saved_active = self.round_active
+            if self.round_active and self.paused_at is None:
+                self.paused_at = time.perf_counter()  # the clock waits while you look back
         self.viewing = k
         self.round_active = False
+        self.hint_btn.disable()
         self.render_snapshot(self.history[k - 1], review=True)
         self.submit_btn.set_visibility(False)
         self.next_btn.set_visibility(False)
@@ -526,13 +710,18 @@ class GameView:
             self.set_buttons(False)
         else:
             self.round_active = self.saved_active
+            if self.paused_at is not None and not self.tut_dlg.value:
+                if self.round_t0 is not None:
+                    self.round_t0 += time.perf_counter() - self.paused_at
+                self.paused_at = None
             self.draw_board()
             self.set_side("Your move", self.how_to_play())
             self.set_buttons(True)
         self.draw_round_nav()
 
     def render_snapshot(self, snap: dict, review: bool = False) -> None:
-        self.img.content = board.render(snap["code"], snap["lit"], snap["marks"], snap["truth"], snap["dec"])
+        self.img.content = board.render(snap["code"], snap["lit"], snap["marks"], snap["truth"], snap["dec"],
+                                        liars=snap.get("liars"))
         tag = (f'<span class="sd-pill" style="margin-left:10px;color:#38BDF8;border-color:#38BDF8">reviewing</span>'
                if review else "")
         self.board_title.content = (f'<span class="sd-display" style="font-size:16px;font-weight:600">'
@@ -540,7 +729,7 @@ class GameView:
         self.live.content = '<span class="sd-dim">revealed: real errors and the decoder\'s fix</span>'
         body = snap["body"]
         if review:
-            body = (c("#38BDF8", f"Reviewing round {snap['n']} (+{snap['gained']} pts). Finished rounds can't be "
+            body = (c("#38BDF8", f"Reviewing round {snap['n']} ({snap['gained']:+d} pts). Finished rounds can't be "
                                  "replayed.") + "<br><br>" + body)
         self.set_side(snap["title"], body, snap["tone"])
 
@@ -561,14 +750,20 @@ class GameView:
         self.submit_btn.set_visibility(playing)
         self.next_btn.set_visibility(not playing)
         self.clear_btn.set_enabled(playing)
+        self.hint_btn.set_enabled(playing and self.round_active and self.hints_used < 3)
 
     async def start_level(self, lv: dict) -> None:
         self.level = lv
         self.round_no = self.score = self.player_saves = self.decoder_saves = self.beat = 0
         self.y_caught_total = self.y_seen_total = 0
         self.last_gain = 0
+        self.streak = self.best_streak = self.good_calls = 0
         self.level_finished = False
+        self._word_paid = False
         self.history, self.viewing = [], None
+        self.timed_level, self.letters = self.timed, []
+        self.legend.content = self.legend_html(bool(lv["measurement_error"]))
+        self.word_box.set_visibility(self.timed_level)
         self.return_btn.set_visibility(False)
         self.clear_btn.set_visibility(True)
         self.update_setup()
@@ -580,7 +775,12 @@ class GameView:
             self.finish_level()
             return
         self.round_no += 1
+        self.auto_token += 1
+        self.timed_out = False
         self.busy, self.round_active, self.revealed = True, False, False
+        self.draw_word()
+        self.countdown.content = self.timer_html(self.level["time_limit"], self.level["time_limit"]) \
+            if self.timed_level else ""
         self.update_hud()
         self.set_buttons(True)
         self.submit_btn.disable()
@@ -589,7 +789,8 @@ class GameView:
         lv = self.level
         try:
             t0 = time.perf_counter()
-            self.rnd = await run.io_bound(game.new_round, lv["distance"], lv["p"], lv["mode"], lv["measurement_error"])
+            self.rnd = await run.io_bound(game.new_round, lv["distance"], lv["p"], lv["mode"], lv["measurement_error"],
+                                          close_call=bool(lv.get("close_call")))
             self.measure_ms = (time.perf_counter() - t0) * 1000
         except Exception as e:  # noqa: BLE001 - show any problem to the player instead of crashing
             self.busy = False
@@ -601,9 +802,14 @@ class GameView:
         self.code = self.rnd.code
         self.observed = {i for i, v in enumerate(self.rnd.observed_syndrome) if v}
         self.marks = {}
+        self.hints_used, self.hint_rings, self.hint_lines, self.hint_data = 0, {}, [], None
+        self.hint_text.content = '<span class="sd-dim">Each hint costs points. Try first!</span>'
         self.busy, self.round_active = False, True
         self.submit_btn.enable()
+        self.hint_btn.enable()
         self.board_meta.text = f"Qiskit Aer measured it in {self.measure_ms:.0f} ms"
+        self.round_t0, self.round_secs = time.perf_counter(), None
+        self.paused_at = time.perf_counter() if self.tut_dlg.value else None
         self.draw_board()
         self.set_side("Your move", self.how_to_play())
 
@@ -622,9 +828,10 @@ class GameView:
                 lit.add(chk.id)
         return lit
 
-    def draw_board(self, truth=None, decoder=None, lit=None) -> None:
+    def draw_board(self, truth=None, decoder=None, lit=None, liars=None) -> None:
         lit = self.shown_lit() if lit is None else lit
-        svg = board.render(self.code, lit, self.marks, truth, decoder)
+        svg = board.render(self.code, lit, self.marks, truth, decoder, liars=liars,
+                           hints=self.hint_rings if self.round_active else None)
         if self.img is None or self.img_distance != self.code.distance:
             self.board_box.clear()
             with self.board_box:
@@ -687,19 +894,35 @@ class GameView:
         y_hint = (f"<br><br>{c(GOOD, '<b>Y Hunter:</b>')} a qubit between an amber AND a blue alarm is probably a "
                   "<b>Y</b>. Mark it Y for <b>+25</b>. The basic decoder can't connect the two colours."
                   if mode == "depolarizing" else "")
-        sensors = (f"<br><br>{c(WARN, 'Careful: some sensors lie. A lit check may be a false alarm.')}"
+        only = {"bitflip": ("X", "blue"), "phaseflip": ("Z", "amber")}.get(mode)
+        sensors = (f"<br><br>{c(WARN, '<b>Careful: some sensors lie.</b>')} A lit check may be a false alarm, and a "
+                   "dark one may hide an error."
+                   + (f" Clue: this level has only {only[0]} errors, so a lit <b>{only[1]}</b> check is always a lie."
+                      if only else "")
                    if self.level["measurement_error"] else "")
+        close = (f"<br><br>{c(AMBER, '<b>Close call:</b>')} two different stories explain these alarms, and they "
+                 "flip the data opposite ways. One needs <b>one more flip</b> than the other. Find both, count, and "
+                 "pick the shorter story." if self.level.get("close_call") else "")
         return ("Noise hit some hidden qubits. Glowing checks mark <i>where error chains end</i>.<br><br>"
                 f"{click} <b>Right-click</b> clears one. Checks go dark once your marks explain them, then "
-                "press <b>Submit</b> (or Space)." + y_hint + sensors)
+                "press <b>Submit</b> (or Space)." + y_hint + sensors + close
+                + (f"<br><br>{c(AMBER, '<b>Timed:</b>')} {self.level['time_limit']} s per round. Save the qubit to "
+                   "reveal this round's letter. Each whole second left is +10; running out costs −25."
+                   if self.timed_level else
+                   f"<br><br>{c(DIM, 'Fast saves score extra: under 8 s +30, under 15 s +15. Saves in a row build a streak.')}"))
 
     # ------------------------------------------------------------- submit & reveal
     async def submit(self) -> None:
         if not self.round_active or self.busy:
             return
+        self.round_secs = self.elapsed()
+        kinds = game.fixable_kinds(self.level["mode"])  # did the marks explain every alarm that could be real?
+        self.cleared_seen = not any(self.code.checks[i].kind in kinds for i in self.shown_lit())
+        self.time_left = max(0.0, self.level["time_limit"] - self.round_secs) if self.timed_level else None
         self.busy, self.round_active = True, False
         self.submit_btn.disable()
         self.clear_btn.disable()
+        self.hint_btn.disable()
         x_flips = [q for q, m in self.marks.items() if m in ("X", "Y")]
         z_flips = [q for q, m in self.marks.items() if m in ("Z", "Y")]
         res = await run.io_bound(game.submit, self.rnd.id, x_flips, z_flips, self.opponent)
@@ -710,23 +933,52 @@ class GameView:
         dec = res["decoder"]
         dx, dz = set(dec["x_flips"]), set(dec["z_flips"])
         dec_letters = {q: ("Y" if q in dx and q in dz else "X" if q in dx else "Z") for q in dx | dz}
-        self.draw_board(truth=res["true_error"]["labels"], decoder=dec_letters, lit=set(res["true_syndrome"]))
+        true_lit = set(res["true_syndrome"])
+        liars = ({i: "fake" for i in self.observed - true_lit} | {i: "missed" for i in true_lit - self.observed}
+                 if self.level["measurement_error"] else {})
+        self.draw_board(truth=res["true_error"]["labels"], decoder=dec_letters, lit=true_lit, liars=liars)
         self.live.content = '<span class="sd-dim">revealed: real errors and the decoder\'s fix</span>'
 
-        gained = 0
-        if res["player"]["success"]:
+        saved = res["player"]["success"]
+        # Fooled by a sensor: your marks explained everything you could see, and nothing you could see would
+        # have done better (you matched the decoder's story, or the decoder was fooled too). Not your mistake.
+        sensor_unlucky = (not saved and bool(liars) and self.cleared_seen
+                          and (res["good_call"] or not dec["success"]))
+        right_call = res["good_call"] or sensor_unlucky
+        beat = res["verdict"] == "player_beat_decoder"
+        if saved:
             self.player_saves += 1
-            gained += 100
+            self.streak += 1
+            self.best_streak = max(self.best_streak, self.streak)
+        else:
+            self.streak = 0
         if dec["success"]:
             self.decoder_saves += 1
-        if res["verdict"] == "player_beat_decoder":
+        if beat:
             self.beat += 1
-            gained += 50
+        self.good_calls += res["good_call"]
+        if self.timed_level:
+            pts = game.round_points(saved, beat, res["y_caught"], None, self.streak if saved else 0,
+                                    self.hints_used, right_call, time_left=self.time_left,
+                                    timed_out=self.timed_out)
+            self.letters.append(saved)
+            self.draw_word()
+        else:
+            pts = game.round_points(saved, beat, res["y_caught"], self.round_secs, self.streak if saved else 0,
+                                    self.hints_used, right_call)
+        gained = pts["total"]
         y_bonus = 25 * res["y_caught"]
-        gained += y_bonus
         self.y_caught_total += res["y_caught"]
+        rec = self.record
+        rec["rounds"] += 1
+        rec["you"] += saved
+        rec["dec"] += dec["success"]
+        rec["beat"] += beat
+        rec["lost_to"] += res["verdict"] == "decoder_won"
+        rec["good_calls"] += res["good_call"]
+        rec["best_streak"] = max(rec["best_streak"], self.best_streak)
         self.y_seen_total += res["y_total"]
-        self.score += gained
+        self.score = max(0, self.score + gained)
         self.last_gain = gained
 
         rival = self.rival.lower()
@@ -735,8 +987,25 @@ class GameView:
             "both_saved": ("Qubit saved", "good"),
             "decoder_won": (f"The {rival} won this one", "bad"),
         }.get(res["verdict"], ("Logical qubit lost", "bad"))
+        if not saved and res["good_call"]:
+            title, tone = "Right call, unlucky noise", "warn"
+        if sensor_unlucky:
+            title, tone = "Fooled by a lying sensor", "warn"
+        if self.timed_out and not saved:
+            title, tone = "Time's up!", "bad"
 
-        body = f"<b>You:</b> {self.explain(res['player'])}<br><br><b>{self.rival}:</b> {self.explain(dec)}"
+        fooled = (f"{c(BAD, 'fooled')}: every alarm it saw was explained, but a lying sensor hid the truth, so a "
+                  "real error is still there.")
+        you = (fooled.replace("it saw", "you saw") if liars and self.cleared_seen
+               and res["player"]["outcome"] == "checks_still_lit" else self.explain(res["player"]))
+        them = fooled if liars and dec["outcome"] == "checks_still_lit" else self.explain(dec)
+        body = f"<b>You:</b> {you}<br><br><b>{self.rival}:</b> {them}"
+        if self.timed_level:
+            letter = self.level["word"][self.round_no - 1]
+            body = ((f"{c(GOOD, f'<b>Letter {letter} protected.</b>')}" if saved else
+                     f"{c(BAD, '<b>Letter corrupted.</b>')}"
+                     + (" The clock ran out, so your marks were submitted as they were." if self.timed_out else ""))
+                    + "<br><br>" + body)
         if res["y_total"]:
             n = res["y_total"]
             errs = "1 Y error" if n == 1 else f"{n} Y errors"
@@ -753,16 +1022,93 @@ class GameView:
             body += (f"<br><br>{c(CYAN, '<b>Notice:</b>')} the decoder's fix isn't the same as the real error, but it "
                      "still works. The difference is a stabilizer (a check pattern), and that doesn't change the "
                      "stored data.")
-        if self.level["measurement_error"] and self.observed != set(res["true_syndrome"]):
-            body += f"<br><br>{c(WARN, '<b>Some sensors lied this round:</b>')} the lit checks you saw weren't the true syndrome."
+        if liars:
+            n_fake = sum(v == "fake" for v in liars.values())
+            n_miss = len(liars) - n_fake
+            what = " and ".join(x for x in (
+                f"{n_fake} fake alarm{'' if n_fake == 1 else 's'} (lit, but no error there)" if n_fake else "",
+                f"{n_miss} missed alarm{'' if n_miss == 1 else 's'} (an error was there, but it read dark)"
+                if n_miss else "") if x)
+            head = f"{len(liars)} sensor{'' if len(liars) == 1 else 's'} lied this round"
+            body += (f"<br><br>{c(board.LIAR, f'<b>{head}</b>')}"
+                     f" (dashed purple outline): {what}. The board now shows the <b>real</b> alarms."
+                     + (" You couldn't have seen this from one reading: +25 for the right call. Real quantum computers "
+                        "measure many times so a liar shows up as a one-off flicker." if sensor_unlucky else ""))
+        elif self.level["measurement_error"]:
+            body += f"<br><br>{c(GOOD, '<b>All sensors told the truth this round.</b>')}"
+        st = res.get("stories")
+        if st:
+            short, long_ = st
+            truth = "the shorter story" if short["is_true"] else "the longer story (the less likely one)"
+            chose = ("You picked the shorter story." if res["good_call"] else
+                     "You picked the longer story." if res["player"]["outcome"] != "checks_still_lit" else
+                     "Your marks didn't explain every alarm.")
+            body += (f"<br><br>{c(AMBER, '<b>The two stories:</b>')} {short['flips']} flip"
+                     f"{'' if short['flips'] == 1 else 's'} vs {long_['flips']} flips. This time the truth was "
+                     f"<b>{truth}</b>. {chose} The shorter story is right about 80% of the time at this noise level.")
+        elif not saved and res["good_call"] and not sensor_unlucky:
+            body += (f"<br><br>{c(WARN, '<b>Not your fault:</b>')} your fix was the most likely story (the same "
+                     "one the decoder chose). The noise happened to take a less likely path. +25 for the right call.")
+        body += "<br><br>" + self.points_html(pts)
 
         self.set_side(title, body, tone)
         self.history.append({"n": self.round_no, "code": self.code, "lit": set(res["true_syndrome"]),
                              "marks": dict(self.marks), "truth": res["true_error"]["labels"], "dec": dec_letters,
-                             "title": title, "body": body, "tone": tone, "gained": gained})
+                             "title": title, "body": body, "tone": tone, "gained": gained, "liars": liars})
         self.update_hud()
         self.next_btn.text = "Finish level →" if self.round_no >= ROUNDS_PER_LEVEL else "Next round →"
         self.set_buttons(False)
+        if self.timed_level:  # keep the pace: move on by itself after a short look at the answer
+            tok = self.auto_token
+            self.live.content += '<span class="sd-faint"> · next in 3 s (Space = now)</span>'
+            ui.timer(3.0, lambda: self.auto_next(tok), once=True)
+
+    async def auto_next(self, tok: int) -> None:
+        if (tok == self.auto_token and self.revealed and not self.round_active and not self.busy
+                and self.viewing is None and not self.level_finished and self.game_screen.visible
+                and not self.tut_dlg.value):
+            await self.on_next()
+
+    @staticmethod
+    def timer_html(left: float, limit: float, final: bool = False) -> str:
+        """Big count-down: whole seconds left (4, 3, 2, 1) inside a ring that drains as time runs out."""
+        frac = max(0.0, min(1.0, left / limit))
+        col = GOOD if frac > 0.5 else AMBER if left > 1 else BAD
+        circ = 2 * math.pi * 40
+        if final:
+            num, sub = (f"{left:.1f}", "S LEFT") if left > 0 else ("0", "TIME'S UP")
+        else:
+            num, sub = str(max(0, math.ceil(left - 1e-9))), "SECONDS"
+        danger = " danger" if (0 < left <= 1 and not final) or (final and left <= 0) else ""
+        size = "30px" if final and left > 0 else "40px"
+        return (f'<div class="sd-timer{danger}"><svg viewBox="0 0 92 92" width="92" height="92">'
+                f'<circle cx="46" cy="46" r="40" fill="#0C121B" stroke="#1C2635" stroke-width="7"/>'
+                f'<circle cx="46" cy="46" r="40" fill="none" stroke="{col}" stroke-width="7" stroke-linecap="round" '
+                f'stroke-dasharray="{circ:.1f}" stroke-dashoffset="{circ * (1 - frac):.1f}" '
+                f'transform="rotate(-90 46 46)"/></svg>'
+                f'<div class="n" style="color:{col};font-size:{size}">{num}<small>{sub}</small></div></div>')
+
+    def draw_word(self) -> None:
+        if not self.timed_level or not self.level:
+            self.word_html.content = ""
+            return
+        word = self.level["word"]
+        cells = []
+        for i, ch in enumerate(word):
+            if i < len(self.letters):
+                cells.append(f'<span class="ok">{ch}</span>' if self.letters[i] else '<span class="bad">#</span>')
+            elif i == self.round_no - 1 and not self.level_finished:
+                cells.append('<span class="cur">?</span>')
+            else:
+                cells.append("<span>_</span>")
+        self.word_html.content = f'<div class="sd-word">{"".join(cells)}</div>'
+
+    @staticmethod
+    def points_html(pts: dict) -> str:
+        if not pts["parts"]:
+            return f'<span class="sd-dim">No points this round.</span>'
+        items = " · ".join(f'{name} {c(GOOD if v > 0 else BAD, f"{v:+d}")}' for name, v in pts["parts"])
+        return f'<span class="sd-mono" style="font-size:12px">{items}</span>'
 
     @staticmethod
     def explain(j: dict) -> str:
@@ -792,15 +1138,213 @@ class GameView:
         else:
             verdict, tone = f"The {rival} wins this level.", "bad"
         stats = (f"Rounds where you beat it: <b>{self.beat}</b>"
+                 + f"<br>Best streak: <b>×{self.best_streak}</b>"
+                 + f"<br>Right calls (same story as the decoder): <b>{self.good_calls}/{ROUNDS_PER_LEVEL}</b>"
                  + (f"<br>Y errors caught: <b>{self.y_caught_total}/{self.y_seen_total}</b>" if self.y_seen_total else ""))
-        self.set_side(f"Level {self.level['id']} complete", f"<b>{verdict}</b><br><br>{self.level['lesson']}<br><br>"
+        word_line = ""
+        if self.timed_level:
+            got = sum(self.letters)
+            shown = " ".join(ch if ok else "#" for ch, ok in zip(self.level["word"], self.letters))
+            if got == len(self.level["word"]) and not getattr(self, "_word_paid", False):
+                self.score += game.WORD_BONUS
+                self._word_paid = True
+            word_line = (f'<div class="sd-display" style="font-size:26px;font-weight:700;letter-spacing:.12em;'
+                         f'color:{GOOD if got == 5 else AMBER if got >= 3 else BAD}">{shown}</div>'
+                         + (f"{c(GOOD, f'<b>Word decoded!</b> +{game.WORD_BONUS}')}<br><br>" if got == 5 else
+                            f"<b>{got} of 5 letters protected.</b> The word was <b>{self.level['word']}</b>.<br><br>"))
+            if got == 5:
+                verdict, tone = f"You decoded {self.level['word']}!", "good"
+            self.draw_word()
+            self.update_hud()
+        self.set_side(f"Level {self.level['id']} complete", word_line + f"<b>{verdict}</b><br><br>{self.level['lesson']}<br><br>"
                       f'<span class="sd-dim">{stats}</span>', tone)
         self.next_btn.text = "Back to levels"
         self.set_buttons(False)
 
+    # ------------------------------------------------------------- timer
+    def elapsed(self) -> float:
+        if self.round_t0 is None:
+            return 0.0
+        now = self.paused_at if self.paused_at is not None else time.perf_counter()
+        return max(0.0, now - self.round_t0)
+
+    async def tick(self) -> None:
+        if not self.game_screen.visible or self.level is None:
+            return
+        self._clock_html, self._timer_html = self.clock.content, self.countdown.content
+        try:
+            await self._tick()
+        finally:  # only touch the page when something visibly changed (this runs 10× a second)
+            if self._clock_html != self.clock.content:
+                self.clock.content = self._clock_html
+            if self._timer_html != self.countdown.content:
+                self.countdown.content = self._timer_html
+
+    async def _tick(self) -> None:
+        if self.viewing is not None:
+            self._clock_html = '<span class="sd-dim">⏱ paused while reviewing</span>'
+        elif self.round_active and self.timed_level:
+            limit = self.level["time_limit"]
+            left = max(0.0, limit - self.elapsed())
+            self._clock_html = ('<span class="sd-faint">clock paused</span>' if self.paused_at is not None
+                                  else "")
+            self._timer_html = self.timer_html(left, limit)
+            if left <= 0 and not self.busy and self.paused_at is None:
+                self.timed_out = True
+                self.countdown.content = self._timer_html
+                await self.submit()
+                self._timer_html = self.countdown.content
+        elif self.round_active:
+            t = self.elapsed()
+            fast, ok = game.SPEED_BONUS[0][0], game.SPEED_BONUS[1][0]
+            col = GOOD if t <= fast else AMBER if t <= ok else DIM
+            tip = ("speed bonus +30" if t <= fast else "speed bonus +15" if t <= ok else "no speed bonus")
+            paused = " · paused" if self.paused_at is not None else ""
+            self._clock_html = f'{c(col, f"⏱ {t:4.1f} s")} <span class="sd-faint">{tip}{paused}</span>'
+        elif self.revealed and self.timed_level and self.time_left is not None:
+            self._clock_html = ""
+            self._timer_html = self.timer_html(self.time_left, self.level["time_limit"], final=True)
+        elif self.revealed and self.round_secs is not None:
+            self._clock_html = f'<span class="sd-dim">⏱ {self.round_secs:.1f} s</span>'
+        else:
+            self._clock_html = ""
+
+    # ------------------------------------------------------------- hints
+    def use_hint(self) -> None:
+        if not self.round_active or self.busy or self.hints_used >= 3:
+            return
+        if self.hint_data is None:
+            self.hint_data = game.hint(self.rnd.id)
+        h = self.hint_data
+        self.hints_used += 1
+        n = self.hints_used
+        if n == 1:
+            k = h["fewest_fixes"]
+            kinds = game.fixable_kinds(self.level["mode"])
+            fake = sum(self.code.checks[i].kind not in kinds for i in self.observed)
+            other = "blue" if "Z" in kinds else "amber"
+            if h["lit"] == 0 and fake:
+                line = (f"The only lit checks are {other}, and this level's noise can't light {other} checks: "
+                        "they're lying sensors. The best move is no correction at all.")
+            elif h["lit"] == 0:
+                line = "No checks are lit. Whatever happened is invisible, so the best move is no correction at all."
+            else:
+                line = (f"The fewest-errors story needs <b>{k}</b> correction{'' if k == 1 else 's'} "
+                        f"for the {h['lit']} lit check{'' if h['lit'] == 1 else 's'}.")
+            if fake and h["lit"]:
+                line += f" (Ignore the lit {other} check{'' if fake == 1 else 's'}: it can only be a lying sensor.)"
+            st = self.rnd.params.get("stories")
+            if st:
+                line += f" The two stories need <b>{st[0]['flips']}</b> and <b>{st[1]['flips']}</b> flips."
+        elif n == 2:
+            for q in h["near_alarms"]:
+                self.hint_rings[q] = AMBER
+            line = "The errors sit on (or chain through) the qubits ringed in amber: the ones touching a lit check."
+        else:
+            f = h["one_fix"]
+            if f is None:
+                line = "Nothing to fix: submit with no marks."
+            else:
+                self.hint_rings = {f["qubit"]: GOOD}
+                col, row = self.code.data_xy[f["qubit"]]
+                line = (f"The most likely fix includes <b>{f['letter']}</b> on the qubit ringed in green "
+                        f"(row {row + 1}, column {col + 1}).")
+        self.hint_lines.append(f'{c(AMBER, f"<b>Hint {n}.</b>")} {line}')
+        self.hint_text.content = "<br>".join(self.hint_lines) + (
+            f'<br><span class="sd-faint">−{game.HINT_COST} per hint, taken from this round\'s points</span>')
+        self.hint_btn.text = f"Hint {n + 1} (−{game.HINT_COST})" if n < 3 else "No more hints"
+        self.hint_btn.set_enabled(n < 3)
+        self.draw_board()
+
+    # ------------------------------------------------------------- record
+    def refresh_record(self) -> None:
+        r = self.record
+        if not r["rounds"]:
+            self.record_html.content = ('<span class="sd-dim" style="font-size:12.5px">Play any level to start your '
+                                        "record. Every round counts.</span>")
+            return
+        n = r["rounds"]
+
+        def row(k, v, col="#E6EDF6"):
+            return f'<div class="sd-row"><span>{k}</span><span class="v" style="color:{col}">{v}</span></div>'
+
+        self.record_html.content = (
+            row("Rounds played", n)
+            + row("You saved the qubit", f"{r['you']} ({r['you'] / n:.0%})", AMBER)
+            + row("The decoder saved it", f"{r['dec']} ({r['dec'] / n:.0%})", CYAN)
+            + row("You beat the decoder", r["beat"], GOOD)
+            + row("The decoder beat you", r["lost_to"], BAD)
+            + row("Right calls (same story as MWPM)", f"{r['good_calls']} of {n}")
+            + row("Best streak", f"×{r['best_streak']}"))
+
+    # ------------------------------------------------------------- tutorial
+    def build_tutorial(self) -> None:
+        self.tut_pages = tutorial_pages()
+        with ui.dialog() as self.tut_dlg, ui.card().classes("sd-card p-6 gap-4") \
+                .style("width:min(780px,95vw);max-width:820px;background:#111823"):
+            self.tut_body = ui.html("", sanitize=False).classes("w-full")
+            with ui.row().classes("w-full items-center justify-between no-wrap"):
+                self.tut_dots = ui.html("", sanitize=False)
+                with ui.row().classes("gap-2 no-wrap"):
+                    self.tut_back = btn("← Back", lambda: self.tut_step(-1), "ghost", "small")
+                    btn("Skip", self.close_tutorial, "ghost", "small")
+                    self.tut_next = btn("Next →", lambda: self.tut_step(1), "primary", "small")
+        self.tut_dlg.on_value_change(lambda e: self._tutorial_toggled(e.value))
+
+    def _tutorial_toggled(self, is_open: bool) -> None:
+        """Pause the round timer while the rules are open."""
+        if is_open and self.round_active and self.paused_at is None:
+            self.paused_at = time.perf_counter()
+        elif not is_open and self.paused_at is not None and self.viewing is None:
+            if self.round_t0 is not None:
+                self.round_t0 += time.perf_counter() - self.paused_at
+            self.paused_at = None
+
+    def open_tutorial(self) -> None:
+        self.tut_page = 0
+        self.render_tutorial()
+        self.tut_dlg.open()
+
+    def close_tutorial(self) -> None:
+        self.tut_dlg.close()
+
+    def tut_step(self, delta: int) -> None:
+        nxt = self.tut_page + delta
+        if nxt >= len(self.tut_pages):
+            self.close_tutorial()
+        elif nxt >= 0:
+            self.tut_page = nxt
+            self.render_tutorial()
+
+    def render_tutorial(self) -> None:
+        kicker, title, text, art = self.tut_pages[self.tut_page]
+        last = self.tut_page == len(self.tut_pages) - 1
+        self.tut_body.content = (
+            f'<div class="sd-kicker">{kicker}</div>'
+            f'<div class="sd-display" style="font-size:22px;font-weight:700;margin:4px 0 14px;color:#E6EDF6">{title}</div>'
+            f'<div style="display:flex;gap:22px;align-items:center;flex-wrap:wrap">'
+            + (f'<div style="display:flex;gap:10px;flex-shrink:0">{art}</div>' if art else "")
+            + f'<div class="sd-body" style="flex:1;min-width:260px;font-size:14px;line-height:1.6">{text}</div></div>')
+        self.tut_dots.content = "".join(
+            f'<span style="display:inline-block;width:8px;height:8px;border-radius:99px;margin-right:6px;'
+            f'background:{AMBER if i == self.tut_page else "#2C3A4F"}"></span>' for i in range(len(self.tut_pages)))
+        self.tut_back.set_enabled(self.tut_page > 0)
+        self.tut_next.text = "Let's play" if last else "Next →"
+
     # ------------------------------------------------------------- keyboard
     async def on_key(self, e) -> None:
         if not e.action.keydown or e.action.repeat:
+            return
+        if self.tut_dlg.value:
+            if e.key.arrow_right or e.key.enter or e.key.space:
+                self.tut_step(1)
+            elif e.key.arrow_left:
+                self.tut_step(-1)
+            elif e.key.escape:
+                self.close_tutorial()
+            return
+        if e.key.name in ("h", "H") and self.game_screen.visible:
+            self.use_hint()
             return
         if e.key.escape:
             if self.adv_screen.visible and self.adversary.viewing is not None:

@@ -131,6 +131,7 @@ def new_round(req: RoundRequest) -> dict:
             ids = [lv["id"] for lv in game.LEVELS]
             raise HTTPException(400, f"unknown level {req.level}; choose one of {ids} or 0 for custom")
         params.update({k: lv[k] for k in ("distance", "p", "mode", "measurement_error")})
+        params["close_call"] = bool(lv.get("close_call"))
     params.pop("level")
     try:
         rnd = game.new_round(**params)

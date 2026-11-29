@@ -28,6 +28,7 @@ QUBIT_RING = "#C3CCD9"
 MARK = {"X": "#F87171", "Z": "#A78BFA", "Y": "#34D399"}
 TRUE_ERROR = "#FB7185"
 DECODER = "#38BDF8"
+LIAR = "#E879F9"   # a check whose reading was wrong (Level 7, faulty sensors)
 DIM = "#5B6779"
 FONT = "'JetBrains Mono', Consolas, monospace"
 
@@ -42,6 +43,8 @@ CSS = f"""
 }}
 .defect {{ animation: sd-dot 1.6s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }}
 @keyframes sd-dot {{ 0%, 100% {{ opacity: 1; transform: scale(1); }} 50% {{ opacity: .55; transform: scale(.7); }} }}
+.hint {{ animation: sd-hint 1.2s ease-in-out infinite; }}
+@keyframes sd-hint {{ 0%, 100% {{ opacity: 1; }} 50% {{ opacity: .35; }} }}
 .qmark {{ filter: drop-shadow(0 0 6px rgba(255,255,255,.18)); }}
 """
 
@@ -97,6 +100,8 @@ def render(
     marks: dict[int, str],
     reveal_truth: list[str] | None = None,
     reveal_decoder: dict[int, str] | None = None,
+    hints: dict[int, str] | None = None,
+    liars: dict[int, str] | None = None,
 ) -> str:
     """SVG content for the board.
 
@@ -104,6 +109,9 @@ def render(
     marks:          qubit -> "X" | "Z" | "Y" (the player's corrections)
     reveal_truth:   after Submit, label per qubit ("I", "X", "Z", "Y") of the REAL error
     reveal_decoder: after Submit, qubit -> letter the decoder applied
+    hints:          qubit -> ring colour, for the Hint button ("look here")
+    liars:          after Submit with faulty sensors, check id -> "fake" (lit, but no error there) or
+                    "missed" (an error was there, but the check read dark)
     """
     w, h = size(code)
     parts = [f'<rect x="0" y="0" width="{w}" height="{h}" fill="transparent"/>']
@@ -125,10 +133,25 @@ def render(
             dots.append(f'<ellipse cx="{dx:.1f}" cy="{dy:.1f}" rx="7" ry="7" fill="{dot}" class="defect"/>')
     parts.extend(dots)
 
+    for chk in code.checks:
+        kind = (liars or {}).get(chk.id)
+        if not kind:
+            continue
+        shape, (dx, dy) = _check_shape(code, chk, f'fill="none" stroke="{LIAR}" stroke-width="3.5" '
+                                                  f'stroke-dasharray="8 6" class="liar"')
+        parts.append(shape)
+        ty = dy + (22 if kind == "missed" else 5)  # a missed check still shows its real dot; keep clear of it
+        parts.append(f'<text x="{dx:.1f}" y="{ty:.1f}" text-anchor="middle" font-size="13" font-weight="700" '
+                     f'fill="{LIAR}" font-family="{FONT}" letter-spacing="1">{kind.upper()}</text>')
+
     r = 0.12 * S
     for q, (cx, cy) in enumerate(code.data_xy):
         x, y = px(cx, cy)
         m = marks.get(q, "")
+
+        if hints and q in hints:
+            parts.append(f'<circle cx="{x}" cy="{y}" r="{0.25 * S:.1f}" fill="none" stroke="{hints[q]}" '
+                         f'stroke-width="3" stroke-dasharray="3 5" stroke-linecap="round" class="hint"/>')
 
         if reveal_truth is not None and reveal_truth[q] != "I":
             # the real error: dashed red ring + its letter
