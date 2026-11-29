@@ -191,11 +191,17 @@ Unity can also build a WebGL copy (**Syndrome Defender → Build WebGL**) that t
 3. Commit, push, open a Pull Request.
 4. Game look and text live in `play/app.py` and `play/board.py`; levels live in `game.py`.
 
-## Hackathon
+## Team : QuQuart
 
-- Window: Nov 27 – Nov 29, 2026, 17:00 CET
+| Name |
+|---|
+| Jilmil Patel, Lead |
+| Manish Kumar Sahani |
+| Nidarshana Srinath |
+| Priyansh Bhavsar |
+| Deepanshu |
 
-- Prompt: https://github.com/quantumgrad/Qiskit-Fall-Fest-2026/tree/main/QFF26-hackathon-prompts
+
 
 ## Use of AI tools
 We used an AI coding assistant (Claude) to help write the code.
