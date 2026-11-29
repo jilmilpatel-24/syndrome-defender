@@ -197,5 +197,8 @@ Unity can also build a WebGL copy (**Syndrome Defender → Build WebGL**) that t
 
 - Prompt: https://github.com/quantumgrad/Qiskit-Fall-Fest-2026/tree/main/QFF26-hackathon-prompts
 
+## Use of AI tools
+We used an AI coding assistant (Claude) to help write the code.
+
 ## License
 MIT
