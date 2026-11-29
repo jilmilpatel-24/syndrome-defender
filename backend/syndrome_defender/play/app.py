@@ -18,6 +18,7 @@ from nicegui import app, run, ui
 
 from .. import adversary as adv
 from .. import game
+from .. import transfer
 from ..surface_code import build
 from . import board
 from .adversary_view import AdversaryView
@@ -165,6 +166,29 @@ def hook_lab_cached() -> dict:
     return _hook_cache["data"]
 
 
+def transfer_lab_data() -> dict:
+    """Attack-transfer heatmap (RL Noise vs every decoder) and the correlated decoder before/after the bug fix."""
+    m = transfer.transfer_matrix(5, "N")
+    fix = {}
+    for dec in ("correlated_v1", "correlated", "mwpm"):
+        fix[dec] = {f"{s}{p}": adv.logical_error_rate(5, s, p, shots=20000, decoder=dec)
+                    for s in ("Z", "N") for p in (0.004, 0.008)}
+    bug = [(("cnot", 3, 16, 2), "Y"), (("cnot", 3, 20, 2), "Z")]
+    return {"N": m, "fix": fix,
+            "bug_beats": {dec: adv.judge(5, "Z", dec, bug)["noise_wins"] for dec in ("correlated_v1", "correlated")}}
+
+
+_transfer_cache: dict = {}
+_transfer_lock = threading.Lock()
+
+
+def transfer_lab_cached() -> dict:
+    with _transfer_lock:
+        if "data" not in _transfer_cache:
+            _transfer_cache["data"] = transfer_lab_data()
+    return _transfer_cache["data"]
+
+
 def _warm_lab_cache() -> None:
     """Compute the Threshold Lab charts and the Adversary circuits once in the background."""
     for d in (3, 5):
@@ -174,6 +198,7 @@ def _warm_lab_cache() -> None:
     for preset in (LAB_BITFLIP, LAB_MIXED):
         game.threshold(**preset)
     hook_lab_cached()
+    transfer_lab_cached()
 
 
 app.on_startup(lambda: threading.Thread(target=_warm_lab_cache, daemon=True).start())
@@ -817,7 +842,7 @@ class GameView:
             with ui.row().classes("w-full gap-5 items-stretch flex-col lg:flex-row lg:flex-nowrap"):
                 with ui.column().classes("sd-card w-full p-4 gap-2 min-w-0"):
                     with ui.row().classes("w-full items-center justify-between gap-3"):
-                        ui.label("Logical error rate vs physical error rate").classes("sd-display text-[16px] font-semibold")
+                        self.lab_card_title = ui.label("Logical error rate vs physical error rate")                             .classes("sd-display text-[16px] font-semibold")
                         with ui.element("div").classes("sd-seg"):
                             self.lab_seg_a = ui.button("Bit-flip", on_click=lambda: self.open_lab(False), color=None) \
                                 .props("flat no-caps").classes("px-4")
@@ -825,6 +850,8 @@ class GameView:
                                 .props("flat no-caps").classes("px-4")
                             self.lab_seg_c = ui.button("Hook: N vs Z", on_click=self.open_hook_lab, color=None) \
                                 .props("flat no-caps").classes("px-4")
+                            self.lab_seg_d = ui.button("Decoder attacks", on_click=self.open_transfer_lab,
+                                                       color=None).props("flat no-caps").classes("px-4")
                     self.chart_box = ui.element("div").classes("w-full")
                     self.set_chart(self.empty_chart())
                 with ui.column().classes("sd-card w-full lg:w-[370px] lg:shrink-0 p-4"):
@@ -860,6 +887,8 @@ class GameView:
         self.lab_seg_a.classes(add="" if mixed else "on", remove="on" if mixed else "")
         self.lab_seg_b.classes(add="on" if mixed else "", remove="" if mixed else "on")
         self.lab_seg_c.classes(remove="on")
+        self.lab_seg_d.classes(remove="on")
+        self.lab_card_title.text = "Logical error rate vs physical error rate"
         self.lab_subtitle.text = ("Mixed X/Y/Z noise: does linking amber and blue alarms beat the basic decoder?"
                                   if mixed else "Does a bigger surface code always protect better?")
         self.lab_info.content = '<span class="sd-dim">Simulating thousands of rounds for each code size…</span>'
@@ -881,6 +910,8 @@ class GameView:
         self.lab_seg_a.classes(remove="on")
         self.lab_seg_b.classes(remove="on")
         self.lab_seg_c.classes(add="on")
+        self.lab_seg_d.classes(remove="on")
+        self.lab_card_title.text = "Logical error rate vs physical error rate"
         self.lab_subtitle.text = "Circuit-level noise: does the CNOT order matter?"
         self.lab_info.content = '<span class="sd-dim">Sampling thousands of noisy circuits…</span>'
         r = await run.io_bound(hook_lab_cached)
@@ -921,6 +952,83 @@ class GameView:
             "decoder: only the gate order changed.<br><br>"
             f'<span class="sd-mono sd-faint" style="font-size:12px">{r["shots"]:,} sampled circuits per point · '
             "d rounds of syndrome measurement · MWPM on the circuit's error model</span>")
+
+    async def open_transfer_lab(self) -> None:
+        self.lab_mixed = "transfer"
+        self.show("lab")
+        for b in (self.lab_seg_a, self.lab_seg_b, self.lab_seg_c):
+            b.classes(remove="on")
+        self.lab_seg_d.classes(add="on")
+        self.lab_card_title.text = "Attack transfer between decoders · d = 5 · N-order"
+        self.lab_subtitle.text = "Decoder attacks: does an attack learned on one decoder beat the others?"
+        self.lab_info.content = ('<span class="sd-dim">Training RL Noise against every decoder and replaying each '
+                                 'attack on the others (about a minute the first time)…</span>')
+        r = await run.io_bound(transfer_lab_cached)
+        if self.lab_mixed != "transfer":
+            return
+        m = r["N"]
+        names = ["MWPM", "Union-Find", "Correlated", "Correlated v1"]
+        mono = "'JetBrains Mono', Consolas, monospace"
+        data = [[j, i, None if v is None else round(100 * v)] for i, row in enumerate(m["matrix"])
+                for j, v in enumerate(row)]
+        opts = {
+            "backgroundColor": "transparent", "animation": False,
+            "grid": {"left": 150, "right": 30, "top": 30, "bottom": 96},
+            "tooltip": {"backgroundColor": "#111823", "borderColor": "#2C3A4F", "textStyle": {"color": "#E6EDF6"},
+                        ":formatter": "p => p.value[2] + '% of attacks learned vs ' + "
+                                      f"{names}[p.value[1]] + ' also beat ' + {names}[p.value[0]]"},
+            "xAxis": {"type": "category", "data": names, "name": "attack replayed against →",
+                      "nameLocation": "middle", "nameGap": 34, "position": "bottom",
+                      "nameTextStyle": {"color": "#C9D3E0", "fontSize": 13},
+                      "axisLabel": {"color": "#C9D3E0", "fontFamily": mono}, "splitArea": {"show": False},
+                      "axisLine": {"lineStyle": {"color": "#2C3A4F"}}},
+            "yAxis": {"type": "category", "data": names, "inverse": True, "name": "learned against ↓",
+                      "nameLocation": "start", "nameGap": 8, "nameTextStyle": {"color": "#C9D3E0", "fontSize": 13},
+                      "axisLabel": {"color": "#C9D3E0", "fontFamily": mono},
+                      "axisLine": {"lineStyle": {"color": "#2C3A4F"}}},
+            "visualMap": {"min": 0, "max": 100, "show": True, "orient": "horizontal", "left": "center",
+                          "bottom": 0, "itemWidth": 12, "itemHeight": 220, "text": ["100%", "0%"],
+                          "textStyle": {"color": DIM, "fontFamily": mono},
+                          "inRange": {"color": ["#0F1A26", "#3A2A10", "#8A5A12", "#F5A524"]}},
+            "series": [{"type": "heatmap", "data": data,
+                        "label": {"show": True, "color": "#E6EDF6", "fontFamily": mono, "fontSize": 14,
+                                  "fontWeight": 600, ":formatter": "p => p.value[2] + '%'"},
+                        "itemStyle": {"borderColor": "#0A0F17", "borderWidth": 3, "borderRadius": 6}}],
+        }
+        self.set_chart(opts)
+        cnt = dict(zip(m["decoders"], m["counts"]))
+        prv = dict(zip(m["decoders"], m["private"]))
+        f = r["fix"]
+
+        def pct(v):
+            return f"{100 * v:.2f}%"
+
+        self.lab_info.content = (
+            '<div class="sd-kicker" style="margin-bottom:6px">READ IT BY ROW</div>'
+            f"RL Noise trained {m['episodes']:,} attacks against each decoder (d = 5, N-order) and kept every "
+            "distinct win. Each row shows how many of those attacks also beat the other decoders.<br><br>"
+            f"<b>Union-Find</b>: {prv['uf']} of its {cnt['uf']} attacks beat it alone. Its weaknesses are its own, "
+            "a <i>decoding</i> problem.<br>"
+            f"<b>Correlated</b>: {m['matrix'][2][0] * 100:.0f}% of its attacks also beat MWPM. What's left is "
+            "the shared N-order hook, a <i>circuit</i> problem.<br><br>"
+            '<div class="sd-kicker" style="margin:4px 0 6px">RL FOUND A BUG, WE FIXED IT</div>'
+            "RL Noise found that the first correlated decoder (<b>v1</b>) trusted its X-matching blindly: a Y "
+            "fault plus a Z fault fooled it on <i>every</i> CNOT order, Z-order included. The fix: a Y-linked edge "
+            "only gets cheaper if it touches a lit alarm, and only half price. Re-running RL Noise "
+            "(6 runs × 8,000 attacks) on Z-order finds nothing now.<br><br>"
+            f'<div class="sd-row"><span>The bug attack beats</span><span class="v">v1 '
+            f'{"✓" if r["bug_beats"]["correlated_v1"] else "✗"} · fixed '
+            f'{"✓" if r["bug_beats"]["correlated"] else "✗"}</span></div>'
+            f'<div class="sd-row"><span>Logical errors, Z, p = 0.4%</span><span class="v">'
+            f'v1 {pct(f["correlated_v1"]["Z0.004"])} → <span style="color:{GOOD}">'
+            f'{pct(f["correlated"]["Z0.004"])}</span></span></div>'
+            f'<div class="sd-row"><span>Logical errors, Z, p = 0.8%</span><span class="v">'
+            f'v1 {pct(f["correlated_v1"]["Z0.008"])} → <span style="color:{GOOD}">'
+            f'{pct(f["correlated"]["Z0.008"])}</span></span></div>'
+            f'<div class="sd-row"><span>MWPM, same points</span><span class="v">{pct(f["mwpm"]["Z0.004"])} · '
+            f'{pct(f["mwpm"]["Z0.008"])}</span></div>'
+            '<div class="sd-dim" style="font-size:12.5px;margin-top:6px">The fix closed the hole <i>and</i> made '
+            "the decoder more accurate on ordinary random noise.</div>")
 
     def draw_chart(self, r: dict, mixed: bool) -> None:
         ps = r["physical_error_rate"]

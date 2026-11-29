@@ -182,3 +182,40 @@ def test_player_architect_patching_the_blamed_check_wins_on_d3():
         assert res["stops_last"] and not res["to_n"]
         patches += 1
     assert race.outcome == "holds" and patches == len(ar.interior_checks(3))
+
+
+# --------------------------------------------------------------------------
+# The correlated-decoder bug RL Noise found, and the attack-transfer heatmap
+# --------------------------------------------------------------------------
+from syndrome_defender import transfer  # noqa: E402
+
+RL_FOUND = [
+    [(("cnot", 3, 16, 2), "Y"), (("cnot", 3, 20, 2), "Z")],   # beats v1 on every CNOT order
+    [(("cnot", 4, 10, 1), "Y"), (("cnot", 4, 15, 3), "Y")],   # beats v1
+    [(("cnot", 5, 4, 2), "Y"), (("idle", 5, 11), "Y")],       # beat the first, partial fix
+]
+
+
+def test_rl_found_bug_in_correlated_v1_is_fixed():
+    for sched in ("N", "Z"):
+        assert adv.judge(5, sched, "correlated_v1", RL_FOUND[0])["noise_wins"]
+    assert adv.judge(5, "Z", "correlated_v1", RL_FOUND[1])["noise_wins"]
+    for attack in RL_FOUND:
+        for sched in ("N", "Z"):
+            assert not adv.judge(5, sched, "correlated", attack)["noise_wins"]
+            assert not adv.judge(5, sched, "mwpm", attack)["noise_wins"]
+
+
+def test_fixed_correlated_decoder_is_more_accurate_than_v1():
+    v1 = adv.logical_error_rate(5, "Z", 0.006, shots=6000, decoder="correlated_v1")
+    fixed = adv.logical_error_rate(5, "Z", 0.006, shots=6000, decoder="correlated")
+    assert fixed < v1
+
+
+def test_transfer_matrix_shape_and_diagonal():
+    m = transfer.transfer_matrix(3, "N", decoders=("mwpm", "uf"), seeds=(0,), episodes=600)
+    assert m["names"] == ["MWPM · PyMatching", "Union-Find"]
+    for i, row in enumerate(m["matrix"]):
+        assert len(row) == 2
+        if m["counts"][i]:
+            assert row[i] == 1.0 and all(0 <= v <= 1 for v in row)

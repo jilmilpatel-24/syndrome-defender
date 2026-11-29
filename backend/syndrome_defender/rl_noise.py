@@ -151,7 +151,7 @@ class NoiseAgent:
         return [self.faults[a] for a in ep.actions]
 
     def train(self, episodes: int = 6000, batch: int = 64, log_every: int = 256, progress=None,
-              log: TrainLog | None = None) -> TrainLog:
+              log: TrainLog | None = None, collect: set | None = None) -> TrainLog:
         """Play `episodes` more attacks, learning after every batch. Pass the previous log to continue it."""
         log = log if log is not None else TrainLog()
         wins, seen = 0, 0
@@ -163,6 +163,8 @@ class NoiseAgent:
             for ep in eps:
                 wins += ep.win
                 seen += 1
+                if ep.win and collect is not None:  # every distinct winning attack (as a set of fault rows)
+                    collect.add(tuple(sorted(ep.actions)))
                 if ep.win and (log.best is None or ep.cost < log.best["cost"] - 1e-9):
                     log.best = {"faults": self.attack(ep), "cost": float(ep.cost), "n_faults": len(ep.actions),
                                 "found_at": done}

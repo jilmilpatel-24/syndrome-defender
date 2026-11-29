@@ -11,13 +11,19 @@ spotting Y errors (a bit-flip and a phase-flip on the same qubit).
 
 The last level shows the **threshold**: bigger codes only help when the physical error rate is low enough.
 
-| Menu | Round result |
+| Menu | Full Storm: spot the Y error |
 |---|---|
-| ![Menu](docs/screenshots/1_menu.png) | ![Result](docs/screenshots/4_result.png) |
-| **Distance-5 board** | **Threshold Lab** |
-| ![Distance 5](docs/screenshots/5_distance5.png) | ![Threshold](docs/screenshots/6_threshold.png) |
-| **Basic vs Smart decoder** | |
-| ![Basic vs smart](docs/screenshots/7_basic_vs_smart.png) | |
+| ![Menu](docs/screenshots/1_menu.png) | ![Y Hunter](docs/screenshots/2_y_hunter.png) |
+| **Round result** | **Distance-5 board** |
+| ![Result](docs/screenshots/4_result.png) | ![Distance 5](docs/screenshots/5_distance5.png) |
+| **Threshold Lab** | **Basic vs Smart decoder** |
+| ![Threshold](docs/screenshots/6_threshold.png) | ![Basic vs smart](docs/screenshots/7_basic_vs_smart.png) |
+| **Adversary: a 2-fault hook attack** | **Hook: N-order vs Z-order** |
+| ![Adversary](docs/screenshots/9_adversary.png) | ![Hook](docs/screenshots/8_hook.png) |
+| **RL Noise learning an attack** | **Arms race: AI Architect vs RL Noise** |
+| ![RL Noise](docs/screenshots/10_rl_noise.png) | ![Arms race](docs/screenshots/11_arms_race.png) |
+| **You patch it** | **Decoder attack heatmap** |
+| ![Patch](docs/screenshots/12_patch.png) | ![Heatmap](docs/screenshots/13_heatmap.png) |
 
 ## How it works
 
@@ -92,10 +98,9 @@ shortest-path search.
 What it finds:
 - **MWPM and Union-Find, d = 5:** in about 9 rounds (about 25 s) every interior check ends up in Z-order and
   the effective distance climbs from 3 to 5. The race **rediscovers the Z-order rule from play alone**.
-- **Correlated MWPM:** RL Noise can find a 2-fault attack (a Y fault mid-CNOT on a Z-check plus a Z fault on
-  an X-check, 21.2 bits) that beats it under *every* CNOT order, while MWPM and Union-Find survive it. The
-  race reports that the weakness is in the decoder, not the circuit: the X-half of the attack tricks the
-  decoder's "trust Y-linked edges" step.
+- **Correlated MWPM (first version):** RL Noise found a 2-fault attack (a Y fault mid-CNOT on a Z-check plus
+  a Z fault on an X-check, 21.2 bits) that beat it under *every* CNOT order. The race correctly reported a
+  decoder weakness, not a circuit one. That led to the bug fix below.
 
 **Play against this circuit** loads the Architect's final wiring into the game.
 
@@ -104,6 +109,38 @@ check in red, hit qubits marked), and you re-wire one check per round. Feedback 
 whether it stopped the attack and why. You win when neither RL Noise nor the shortest-path scout can break
 the circuit, and you're graded on wasted patches. A perfect d = 5 run takes 8 patches, which is how the
 player discovers the Z-order rule for themselves.
+
+### RL found a bug in our decoder, and we fixed it
+The first correlated decoder (kept as `correlated_v1`) solved the X-check graph first, then made **every**
+Z-edge linked to the X-edges it used nearly free. RL Noise learned to exploit this: the X-halves of its faults
+misled the X-matching into picking boundary edges, and the Z-matching then got a free path that flipped the
+logical qubit. This worked even on Z-order, where the circuit itself is safe.
+
+We fixed it in two rounds, re-running RL Noise after each:
+1. A linked Z-edge only gets cheaper if it touches a lit Z-alarm, so the two halves of the Y fault must agree
+   with what was measured. RL Noise then found a second attack (Y mid-CNOT plus an idle Y, 22.3 bits).
+2. A linked edge gets **half price**, not nearly free: the X-matching is evidence for a Y fault, not proof.
+   Six fresh RL Noise runs (8,000 attacks each) on Z-order now find nothing, and the exact search needs 30 bits
+   against a 25-bit budget.
+
+The fix also made the decoder more accurate on ordinary random noise. At d = 5, Z-order, 20,000 shots, logical
+errors drop from 0.12% to 0.07% at p = 0.4%, and from 0.94% to 0.51% at p = 0.8%. Plain MWPM gets 0.10% and
+0.74% at the same points.
+
+### Decoder attacks: a vulnerability heatmap
+Threshold Lab → **Decoder attacks**. RL Noise is trained against each decoder (d = 5, N-order), every distinct
+winning attack is kept, and each one is replayed against every decoder:
+
+| Learned against ↓ / replayed against → | MWPM | Union-Find | Correlated | Correlated v1 |
+|---|---|---|---|---|
+| **MWPM** | 100% | 74% | 49% | 40% |
+| **Union-Find** | 31% | 100% | 15% | 12% |
+| **Correlated (fixed)** | 94% | 76% | 100% | 82% |
+| **Correlated v1** | 80% | 52% | 80% | 100% |
+
+Union-Find's weaknesses are mostly its own: 50 of its 72 attacks beat no other decoder, a *decoding* problem.
+Almost every attack on the fixed correlated decoder also beats the others: what's left is the shared N-order
+hook, a *circuit* problem.
 
 ## Repository layout
 
@@ -114,7 +151,8 @@ player discovers the Z-order rule for themselves.
 | `backend/syndrome_defender/circuit_noise.py`, `adversary.py` | Adversary mode: circuit-level memory experiment, fault propagation (numpy, Qiskit `Pauli.evolve`, Aer replay), MWPM / Union-Find / correlated decoders, AI attacker, leaderboard |
 | `backend/syndrome_defender/rl_noise.py` | RL Noise: a REINFORCE agent that learns attacks by playing against a decoder |
 | `backend/syndrome_defender/arms_race.py` | Arms race: an AI Architect re-wires CNOT orders per check while RL Noise re-learns attacks |
-| `backend/tests/` | 65 automated tests |
+| `backend/syndrome_defender/transfer.py` | Decoder vulnerability heatmap: RL attacks learned on one decoder, replayed on the others |
+| `backend/tests/` | 69 automated tests |
 | `SyndromeDefender/` | Older Unity 6 version of the game (optional, talks to the FastAPI server) |
 | `docs/` | Notes, screenshots, presentation material |
 

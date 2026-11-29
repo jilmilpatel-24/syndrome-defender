@@ -29,8 +29,17 @@ import pymatching
 from . import circuit_noise as cn
 
 DECODERS = ("mwpm", "uf", "correlated")
-DECODER_NAMES = {"mwpm": "MWPM · PyMatching", "uf": "Union-Find", "correlated": "Correlated MWPM"}
-_CHEAP = 0.05  # weight of a Z-graph edge whose X-half the correlated decoder already found
+DECODER_NAMES = {"mwpm": "MWPM · PyMatching", "uf": "Union-Find", "correlated": "Correlated MWPM",
+                 "correlated_v1": "Correlated MWPM v1 (before the fix)"}
+# "correlated_v1" is the original correlated decoder, kept (not offered in the game) to show the bug RL Noise found:
+# it made EVERY Z-edge linked to the X-matching's edges nearly free. An attack whose X-halves mislead the X-matching
+# then got a free path to the boundary. The fix (two rounds, each checked by re-running RL Noise):
+#   1. a linked Z-edge only gets cheaper if it touches a lit Z-alarm (its Z-half agrees with what was measured);
+#   2. it gets HALF price, not nearly free: the X-matching is evidence for a Y fault, not proof.
+# The fixed decoder is also more accurate on random noise (d = 5, Z-order, 20,000 shots: p = 0.4%: 0.12% -> 0.07%,
+# p = 0.8%: 0.94% -> 0.51% logical errors; plain MWPM: 0.10%, 0.74%).
+_CHEAP = 0.05  # correlated_v1: weight of a Z-graph edge whose X-half the X-matching already found
+_TRUST = 0.5   # correlated (fixed): such an edge costs HALF its usual weight, and only if it touches a lit alarm
 
 
 def budget(distance: int) -> float:
@@ -112,10 +121,13 @@ def model(distance: int, schedule: str) -> Model:
                  links, n_hyper, z_all)
 
 
-def _matching(edges: dict, n_nodes: int, cheap: set = frozenset()) -> pymatching.Matching:
+def _matching(edges: dict, n_nodes: int, cheap: set = frozenset(), scale: float | None = None) -> pymatching.Matching:
+    """scale=None: edges in `cheap` get the fixed weight _CHEAP (v1); else their weight is multiplied by scale."""
     m = pymatching.Matching()
     for k, e in edges.items():
-        w = _CHEAP if k in cheap else _weight(e["p"])
+        w = _weight(e["p"])
+        if k in cheap:
+            w = _CHEAP if scale is None else w * scale
         ids = {0} if e["obs"] else set()
         if len(k) == 2:
             m.add_edge(k[0], k[1], fault_ids=ids, weight=w, error_probability=e["p"], merge_strategy="smallest-weight")
@@ -262,13 +274,17 @@ def decode(distance: int, schedule: str, decoder: str, zdet: np.ndarray, xdet: n
     if decoder == "uf":
         return union_find_decode(distance, schedule, zdet)
     mdl = model(distance, schedule)
-    if decoder == "correlated" and xdet.any():
+    if decoder in ("correlated", "correlated_v1") and xdet.any():
         xm = _x_matching(distance, schedule)
+        lit = set(np.flatnonzero(zdet).tolist())
         cheap = set()
         for k in _edges_used(xm, xdet):
-            cheap |= mdl.links.get(k, set())
+            for z in mdl.links.get(k, ()):
+                if decoder == "correlated_v1" or lit.intersection(z):
+                    cheap.add(z)
         if cheap:
-            m = _matching(mdl.z_edges, len(mdl.mem.z_det), cheap)
+            m = _matching(mdl.z_edges, len(mdl.mem.z_det), cheap,
+                          None if decoder == "correlated_v1" else _TRUST)
             return int(m.decode(zdet)[0]), _edges_used(m, zdet)
     m = _z_matching(distance, schedule)
     return int(m.decode(zdet)[0]), _edges_used(m, zdet)
